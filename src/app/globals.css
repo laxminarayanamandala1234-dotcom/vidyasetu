@@ -1,0 +1,24 @@
+@import "tailwindcss";
+
+:root {
+  --vs-bg: #f8fafc;
+  --vs-surface: #ffffff;
+  --vs-ink: #0f172a;
+  --vs-muted: #475569;
+  --vs-primary: #4f46e5;
+  --vs-primary-soft: #eef2ff;
+  --vs-border: #e2e8f0;
+}
+
+body {
+  background-color: var(--vs-bg);
+  color: var(--vs-ink);
+  font-family: "Plus Jakarta Sans", "Segoe UI", system-ui, -apple-system, sans-serif;
+  -webkit-font-smoothing: antialiased;
+}
+
+code,
+pre,
+.font-mono {
+  font-family: "JetBrains Mono", "Cascadia Code", Consolas, monospace;
+}

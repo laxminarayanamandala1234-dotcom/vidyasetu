@@ -1,0 +1,616 @@
+"use client";
+
+import React, { useEffect, useState } from "react";
+import {
+  ArrowRight,
+  BookOpen,
+  CheckCircle2,
+  GraduationCap,
+  KeyRound,
+  Mail,
+  Phone,
+  ShieldCheck,
+  Sparkles,
+} from "lucide-react";
+import type { CompetitiveTrack, InterBoard, InterGroup, LanguageCode, SchoolBoard, StreamType, StudentProfile } from "@/lib/types";
+
+interface AuthOnboardingProps {
+  existingProfile: StudentProfile | null;
+  onComplete: (profile: StudentProfile) => void;
+}
+
+export function AuthOnboarding({ existingProfile, onComplete }: AuthOnboardingProps) {
+  const [step, setStep] = useState<"auth" | "onboarding">(existingProfile ? "onboarding" : "auth");
+  const [channel, setChannel] = useState<"email" | "mobile">("email");
+  const [identifier, setIdentifier] = useState("");
+  const [secondaryContact, setSecondaryContact] = useState("");
+  const [otpSent, setOtpSent] = useState(false);
+  const [otpCode, setOtpCode] = useState("");
+  const [demoOtp, setDemoOtp] = useState<string | null>(null);
+  const [resendTimer, setResendTimer] = useState(0);
+  const [loading, setLoading] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [autoFilledNotice, setAutoFilledNotice] = useState(false);
+
+  // Onboarding / Auto-filled profile state
+  const [fullName, setFullName] = useState(existingProfile?.fullName || "");
+  const [email, setEmail] = useState(existingProfile?.email || "");
+  const [mobile, setMobile] = useState(existingProfile?.mobile || "");
+  const [stream, setStream] = useState<StreamType>(existingProfile?.stream || "engineering");
+  const [schoolBoard, setSchoolBoard] = useState<SchoolBoard>(existingProfile?.schoolBoard || "TS");
+  const [schoolClass, setSchoolClass] = useState(existingProfile?.schoolClass || "10");
+  const [interBoard, setInterBoard] = useState<InterBoard>(existingProfile?.interBoard || "TGBIE");
+  const [interYear, setInterYear] = useState(existingProfile?.interYear || "1");
+  const [interGroup, setInterGroup] = useState<InterGroup>(existingProfile?.interGroup || "MPC");
+  const [engRegulation, setEngRegulation] = useState(existingProfile?.engRegulation || "JNTUH-R25");
+  const [engYear, setEngYear] = useState(existingProfile?.engYear || "1");
+  const [engSemester, setEngSemester] = useState(existingProfile?.engSemester || "1");
+  const [engBranch, setEngBranch] = useState(existingProfile?.engBranch || "CSE");
+  const [competitiveTrack, setCompetitiveTrack] = useState<CompetitiveTrack>(
+    existingProfile?.competitiveTrack || "none"
+  );
+  const [preferredLanguage, setPreferredLanguage] = useState<LanguageCode>(
+    existingProfile?.preferredLanguage || "en"
+  );
+  const [dailyStudyHours, setDailyStudyHours] = useState(existingProfile?.dailyStudyHours || 4);
+
+  useEffect(() => {
+    if (resendTimer <= 0) return;
+    const t = setTimeout(() => setResendTimer((v) => v - 1), 1000);
+    return () => clearTimeout(t);
+  }, [resendTimer]);
+
+  async function handleRequestOtp(e: React.FormEvent) {
+    e.preventDefault();
+    setError(null);
+    setLoading(true);
+    try {
+      const res = await fetch("/api/auth/request-otp", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ channel, identifier, purpose: "auth" }),
+      });
+      const data = (await res.json()) as {
+        ok?: boolean;
+        error?: string;
+        demoOtpPreview?: string;
+        resendCooldownSeconds?: number;
+      };
+      if (!res.ok) {
+        setError(data.error || "Failed to send OTP.");
+        return;
+      }
+      setOtpSent(true);
+      setDemoOtp(data.demoOtpPreview || null);
+      if (data.demoOtpPreview) {
+        setOtpCode(data.demoOtpPreview);
+      }
+      setResendTimer(data.resendCooldownSeconds || 30);
+    } catch {
+      setError("Network error requesting OTP.");
+    } finally {
+      setLoading(false);
+    }
+  }
+
+  async function handleVerifyOtp(e: React.FormEvent) {
+    e.preventDefault();
+    setError(null);
+    setLoading(true);
+    try {
+      const res = await fetch("/api/auth/verify-otp", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ channel, identifier, otp: otpCode, secondaryContact }),
+      });
+      const data = (await res.json()) as {
+        ok?: boolean;
+        error?: string;
+        autoFilled?: boolean;
+        profile?: StudentProfile;
+      };
+      if (!res.ok || !data.profile) {
+        setError(data.error || "Invalid OTP.");
+        return;
+      }
+
+      const p = data.profile;
+      if (p.onboardingCompleted) {
+        onComplete(p);
+        return;
+      }
+
+      // Populate auto-filled profile fields for review
+      setFullName(p.fullName);
+      setEmail(p.email);
+      setMobile(p.mobile);
+      setStream(p.stream);
+      setSchoolBoard(p.schoolBoard || "TS");
+      setInterBoard(p.interBoard || "TGBIE");
+      setInterGroup(p.interGroup || "MPC");
+      setAutoFilledNotice(Boolean(data.autoFilled));
+      setStep("onboarding");
+    } catch {
+      setError("Verification failed.");
+    } finally {
+      setLoading(false);
+    }
+  }
+
+  async function handleSaveOnboarding(e: React.FormEvent) {
+    e.preventDefault();
+    setError(null);
+    setLoading(true);
+    try {
+      const res = await fetch("/api/profile", {
+        method: "PUT",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          fullName,
+          email,
+          mobile,
+          stream,
+          schoolBoard,
+          schoolClass,
+          interBoard,
+          interYear,
+          interGroup,
+          engRegulation,
+          engYear,
+          engSemester,
+          engBranch,
+          competitiveTrack,
+          preferredLanguage,
+          dailyStudyHours,
+          onboardingCompleted: true,
+        }),
+      });
+      const data = (await res.json()) as { ok?: boolean; profile?: StudentProfile; error?: string };
+      if (!res.ok || !data.profile) {
+        setError(data.error || "Failed to save study profile.");
+        return;
+      }
+      onComplete(data.profile);
+    } catch {
+      setError("Failed to save profile.");
+    } finally {
+      setLoading(false);
+    }
+  }
+
+  return (
+    <div className="mx-auto flex min-h-[85vh] max-w-5xl flex-col justify-center px-4 py-8">
+      <div className="grid gap-8 lg:grid-cols-12 lg:items-center">
+        {/* Left Hero Pitch */}
+        <div className="space-y-5 lg:col-span-5">
+          <div className="inline-flex items-center gap-2 rounded-full bg-indigo-50 px-3 py-1 text-xs font-semibold text-indigo-700 ring-1 ring-indigo-200">
+            <ShieldCheck className="h-3.5 w-3.5" />
+            Multi-User Isolated Student Workspace
+          </div>
+          <h1 className="text-3xl font-extrabold tracking-tight text-slate-900 sm:text-4xl">
+            Vidya<span className="text-indigo-600">Setu</span>
+          </h1>
+          <p className="text-sm leading-relaxed text-slate-600">
+            One distraction-free platform for <strong>School (Classes 5–10)</strong>,{" "}
+            <strong>Intermediate (1st & 2nd Year)</strong>, <strong>JEE / EAMCET / NEET</strong>, and{" "}
+            <strong>B.Tech JNTUH R25</strong> — with scoped notes, visual diagrams, step-by-step code traces,
+            multilingual voice chat, and WhatsApp sharing.
+          </p>
+          <div className="grid grid-cols-2 gap-3 text-xs">
+            {[
+              { title: "Strict Syllabus Scope", desc: "Only your selected class / JNTUH R25 sem" },
+              { title: "EN • తెలుగు • हिन्दी", desc: "Multilingual chat & read-aloud" },
+              { title: "Smart Focus Planner", desc: "Timetable + Pomodoro + Weak Topics" },
+              { title: "One-Tap WhatsApp", desc: "Share notes, plans, code & scores" },
+            ].map((item) => (
+              <div key={item.title} className="rounded-xl border border-slate-200 bg-white p-3 shadow-2xs">
+                <div className="font-bold text-slate-900">{item.title}</div>
+                <div className="mt-0.5 text-slate-500">{item.desc}</div>
+              </div>
+            ))}
+          </div>
+        </div>
+
+        {/* Right Card */}
+        <div className="rounded-2xl border border-slate-200 bg-white p-6 shadow-lg lg:col-span-7">
+          {step === "auth" ? (
+            <div>
+              <div className="mb-5">
+                <h2 className="text-xl font-bold text-slate-900">Sign Up or Log In with OTP</h2>
+                <p className="mt-1 text-xs text-slate-500">
+                  Each student gets an isolated session, personal planner, weak-topic queue & leaderboard rank.
+                </p>
+              </div>
+
+              <div className="mb-4 grid grid-cols-2 gap-2 rounded-xl bg-slate-100 p-1">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setChannel("email");
+                    setOtpSent(false);
+                    setError(null);
+                  }}
+                  className={`flex items-center justify-center gap-2 rounded-lg py-2 text-xs font-semibold transition ${
+                    channel === "email" ? "bg-white text-indigo-700 shadow-xs" : "text-slate-600"
+                  }`}
+                >
+                  <Mail className="h-4 w-4" /> Email Address
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setChannel("mobile");
+                    setOtpSent(false);
+                    setError(null);
+                  }}
+                  className={`flex items-center justify-center gap-2 rounded-lg py-2 text-xs font-semibold transition ${
+                    channel === "mobile" ? "bg-white text-indigo-700 shadow-xs" : "text-slate-600"
+                  }`}
+                >
+                  <Phone className="h-4 w-4" /> Mobile Number
+                </button>
+              </div>
+
+              {error && (
+                <div className="mb-4 rounded-lg border border-rose-200 bg-rose-50 px-3 py-2 text-xs font-medium text-rose-700">
+                  {error}
+                </div>
+              )}
+
+              {!otpSent ? (
+                <form onSubmit={handleRequestOtp} className="space-y-4">
+                  <div>
+                    <label className="mb-1 block text-xs font-semibold text-slate-700">
+                      {channel === "email" ? "Student Email Address" : "10-Digit Mobile Number"}
+                    </label>
+                    <input
+                      type={channel === "email" ? "email" : "tel"}
+                      required
+                      value={identifier}
+                      onChange={(e) => setIdentifier(e.target.value)}
+                      placeholder={channel === "email" ? "e.g. sriya.reddy@gmail.com" : "e.g. 9876543210"}
+                      className="w-full rounded-xl border border-slate-300 px-3.5 py-2.5 text-sm outline-none focus:border-indigo-500 focus:ring-2 focus:ring-indigo-100"
+                    />
+                  </div>
+
+                  <div>
+                    <label className="mb-1 block text-xs font-medium text-slate-600">
+                      Optional {channel === "email" ? "Mobile Number" : "Email Address"} (linked to profile)
+                    </label>
+                    <input
+                      type={channel === "email" ? "tel" : "email"}
+                      value={secondaryContact}
+                      onChange={(e) => setSecondaryContact(e.target.value)}
+                      placeholder={channel === "email" ? "9876543210" : "student@example.com"}
+                      className="w-full rounded-xl border border-slate-200 px-3.5 py-2 text-sm outline-none focus:border-indigo-500"
+                    />
+                  </div>
+
+                  <button
+                    type="submit"
+                    disabled={loading}
+                    className="flex w-full items-center justify-center gap-2 rounded-xl bg-indigo-600 px-4 py-2.5 text-sm font-semibold text-white shadow-sm transition hover:bg-indigo-700 disabled:opacity-60"
+                  >
+                    <KeyRound className="h-4 w-4" />
+                    {loading ? "Sending OTP..." : "Send Verification OTP"}
+                  </button>
+                </form>
+              ) : (
+                <form onSubmit={handleVerifyOtp} className="space-y-4">
+                  <div className="rounded-xl border border-emerald-200 bg-emerald-50 p-3 text-xs text-emerald-900">
+                    OTP sent to <strong>{identifier}</strong>.
+                    {demoOtp && (
+                      <div className="mt-1 font-mono font-bold text-emerald-700">
+                        Instant Test OTP: {demoOtp}
+                      </div>
+                    )}
+                  </div>
+
+                  <div>
+                    <label className="mb-1 block text-xs font-semibold text-slate-700">Enter 6-Digit OTP</label>
+                    <input
+                      type="text"
+                      maxLength={6}
+                      required
+                      value={otpCode}
+                      onChange={(e) => setOtpCode(e.target.value.replace(/\D/g, ""))}
+                      placeholder="6-digit OTP"
+                      className="w-full rounded-xl border border-slate-300 px-3.5 py-2.5 text-center font-mono text-lg tracking-widest outline-none focus:border-indigo-500 focus:ring-2 focus:ring-indigo-100"
+                    />
+                  </div>
+
+                  <div className="flex items-center justify-between text-xs">
+                    <button
+                      type="button"
+                      onClick={() => setOtpSent(false)}
+                      className="font-medium text-slate-500 hover:text-slate-800"
+                    >
+                      Change {channel}
+                    </button>
+                    <button
+                      type="button"
+                      disabled={resendTimer > 0 || loading}
+                      onClick={handleRequestOtp}
+                      className="font-semibold text-indigo-600 disabled:text-slate-400"
+                    >
+                      {resendTimer > 0 ? `Resend OTP in ${resendTimer}s` : "Resend OTP"}
+                    </button>
+                  </div>
+
+                  <button
+                    type="submit"
+                    disabled={loading || otpCode.length !== 6}
+                    className="flex w-full items-center justify-center gap-2 rounded-xl bg-indigo-600 px-4 py-2.5 text-sm font-semibold text-white shadow-sm transition hover:bg-indigo-700 disabled:opacity-60"
+                  >
+                    <CheckCircle2 className="h-4 w-4" />
+                    {loading ? "Verifying..." : "Verify OTP & Continue"}
+                  </button>
+                </form>
+              )}
+            </div>
+          ) : (
+            <form onSubmit={handleSaveOnboarding} className="space-y-4">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div>
+                  <h2 className="text-xl font-bold text-slate-900">Complete Your Study Profile</h2>
+                  <p className="text-xs text-slate-500">
+                    Select your exact stream so VidyaSetu loads only your relevant syllabus & games.
+                  </p>
+                </div>
+                {autoFilledNotice && (
+                  <span className="inline-flex items-center gap-1 rounded-full bg-amber-50 px-2.5 py-1 text-[11px] font-semibold text-amber-800 ring-1 ring-amber-200">
+                    <Sparkles className="h-3 w-3" /> Auto-filled from Email
+                  </span>
+                )}
+              </div>
+
+              {error && (
+                <div className="rounded-lg border border-rose-200 bg-rose-50 px-3 py-2 text-xs text-rose-700">
+                  {error}
+                </div>
+              )}
+
+              <div className="grid gap-3 sm:grid-cols-3">
+                <div>
+                  <label className="mb-1 block text-xs font-semibold text-slate-700">Full Name</label>
+                  <input
+                    required
+                    value={fullName}
+                    onChange={(e) => setFullName(e.target.value)}
+                    className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
+                  />
+                </div>
+                <div>
+                  <label className="mb-1 block text-xs font-semibold text-slate-700">Email</label>
+                  <input
+                    type="email"
+                    value={email}
+                    onChange={(e) => setEmail(e.target.value)}
+                    className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
+                  />
+                </div>
+                <div>
+                  <label className="mb-1 block text-xs font-semibold text-slate-700">Mobile</label>
+                  <input
+                    type="tel"
+                    value={mobile}
+                    onChange={(e) => setMobile(e.target.value)}
+                    className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
+                  />
+                </div>
+              </div>
+
+              {/* Stream Selection */}
+              <div>
+                <label className="mb-1.5 block text-xs font-bold uppercase tracking-wide text-slate-700">
+                  Select Your Stream
+                </label>
+                <div className="grid gap-2.5 sm:grid-cols-3">
+                  {[
+                    { id: "school", label: "School", sub: "Classes 5th – 10th", icon: BookOpen },
+                    { id: "inter", label: "Intermediate", sub: "Inter 1st & 2nd Year", icon: Sparkles },
+                    { id: "engineering", label: "Engineering (B.Tech)", sub: "JNTUH R25 Syllabus", icon: GraduationCap },
+                  ].map((item) => {
+                    const Icon = item.icon;
+                    const active = stream === item.id;
+                    return (
+                      <button
+                        key={item.id}
+                        type="button"
+                        onClick={() => setStream(item.id as StreamType)}
+                        className={`rounded-xl border-2 p-3 text-left transition ${
+                          active
+                            ? "border-indigo-600 bg-indigo-50/70"
+                            : "border-slate-200 bg-white hover:border-slate-300"
+                        }`}
+                      >
+                        <Icon className={`h-4 w-4 ${active ? "text-indigo-600" : "text-slate-500"}`} />
+                        <div className="mt-1.5 text-sm font-bold text-slate-900">{item.label}</div>
+                        <div className="text-[11px] text-slate-500">{item.sub}</div>
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+
+              {/* Conditional Stream Details */}
+              {stream === "school" && (
+                <div className="grid gap-3 rounded-xl border border-indigo-100 bg-indigo-50/40 p-3 sm:grid-cols-2">
+                  <div>
+                    <label className="mb-1 block text-xs font-semibold text-slate-700">State Board</label>
+                    <select
+                      value={schoolBoard}
+                      onChange={(e) => setSchoolBoard(e.target.value as SchoolBoard)}
+                      className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm font-semibold text-indigo-700"
+                    >
+                      <option value="TS">Telangana (TS / TG SCERT)</option>
+                      <option value="AP">Andhra Pradesh (AP / AP SCERT)</option>
+                    </select>
+                  </div>
+                  <div>
+                    <label className="mb-1 block text-xs font-semibold text-slate-700">
+                      Select Class (5th – 10th)
+                    </label>
+                    <select
+                      value={schoolClass}
+                      onChange={(e) => setSchoolClass(e.target.value)}
+                      className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm"
+                    >
+                      {["5", "6", "7", "8", "9", "10"].map((c) => (
+                        <option key={c} value={c}>
+                          Class {c}th
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                </div>
+              )}
+
+              {stream === "inter" && (
+                <div className="grid gap-3 rounded-xl border border-indigo-100 bg-indigo-50/40 p-3 sm:grid-cols-3">
+                  <div>
+                    <label className="mb-1 block text-xs font-semibold text-slate-700">Board</label>
+                    <select
+                      value={interBoard}
+                      onChange={(e) => setInterBoard(e.target.value as InterBoard)}
+                      className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-2 text-sm font-semibold text-indigo-700"
+                    >
+                      <option value="TGBIE">TGBIE (Telangana)</option>
+                      <option value="BIEAP">BIEAP (Andhra Pradesh)</option>
+                    </select>
+                  </div>
+                  <div>
+                    <label className="mb-1 block text-xs font-semibold text-slate-700">Inter Year</label>
+                    <select
+                      value={interYear}
+                      onChange={(e) => setInterYear(e.target.value)}
+                      className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-2 text-sm"
+                    >
+                      <option value="1">Inter 1st Year</option>
+                      <option value="2">Inter 2nd Year (2026–27)</option>
+                    </select>
+                  </div>
+                  <div>
+                    <label className="mb-1 block text-xs font-semibold text-slate-700">Group</label>
+                    <select
+                      value={interGroup}
+                      onChange={(e) => setInterGroup(e.target.value as InterGroup)}
+                      className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-2 text-sm"
+                    >
+                      <option value="MPC">MPC (Maths, Physics, Chem)</option>
+                      <option value="BiPC">BiPC (Botany, Zoology, Phy, Chem)</option>
+                      <option value="MEC">MEC (Maths, Econ, Commerce)</option>
+                      <option value="CEC">CEC (Civics, Econ, Commerce)</option>
+                      <option value="HEC">HEC (History, Econ, Civics)</option>
+                      <option value="ACE">ACE (Accountancy, Commerce, Econ)</option>
+                    </select>
+                  </div>
+                </div>
+              )}
+
+              {stream === "engineering" && (
+                <div className="grid gap-3 rounded-xl border border-indigo-100 bg-indigo-50/40 p-3 sm:grid-cols-4">
+                  <div>
+                    <label className="mb-1 block text-xs font-semibold text-slate-700">Regulation</label>
+                    <select
+                      value={engRegulation}
+                      onChange={(e) => setEngRegulation(e.target.value)}
+                      className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-2 text-sm font-semibold text-indigo-700"
+                    >
+                      <option value="JNTUH-R25">JNTUH R25</option>
+                    </select>
+                  </div>
+                  <div>
+                    <label className="mb-1 block text-xs font-semibold text-slate-700">B.Tech Year</label>
+                    <select
+                      value={engYear}
+                      onChange={(e) => setEngYear(e.target.value)}
+                      className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-2 text-sm"
+                    >
+                      <option value="1">1st Year</option>
+                      <option value="2">2nd Year</option>
+                      <option value="3">3rd Year</option>
+                      <option value="4">4th Year</option>
+                    </select>
+                  </div>
+                  <div>
+                    <label className="mb-1 block text-xs font-semibold text-slate-700">Semester</label>
+                    <select
+                      value={engSemester}
+                      onChange={(e) => setEngSemester(e.target.value)}
+                      className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-2 text-sm"
+                    >
+                      <option value="1">Semester 1</option>
+                      <option value="2">Semester 2</option>
+                    </select>
+                  </div>
+                  <div>
+                    <label className="mb-1 block text-xs font-semibold text-slate-700">Branch</label>
+                    <select
+                      value={engBranch}
+                      onChange={(e) => setEngBranch(e.target.value)}
+                      className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-2 text-sm"
+                    >
+                      <option value="CSE">CSE / AI&ML</option>
+                      <option value="IT">IT</option>
+                      <option value="ECE">ECE</option>
+                    </select>
+                  </div>
+                </div>
+              )}
+
+              <div className="grid gap-3 sm:grid-cols-3">
+                <div>
+                  <label className="mb-1 block text-xs font-semibold text-slate-700">Competitive Exam Track</label>
+                  <select
+                    value={competitiveTrack}
+                    onChange={(e) => setCompetitiveTrack(e.target.value as CompetitiveTrack)}
+                    className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-2 text-sm"
+                  >
+                    <option value="none">Primary Stream Only</option>
+                    <option value="jee">JEE Main / Advanced</option>
+                    <option value="eamcet">TS / AP EAMCET (EAPCET)</option>
+                    <option value="neet">NEET UG</option>
+                    <option value="gate">GATE / Placements</option>
+                  </select>
+                </div>
+                <div>
+                  <label className="mb-1 block text-xs font-semibold text-slate-700">Chat & Voice Language</label>
+                  <select
+                    value={preferredLanguage}
+                    onChange={(e) => setPreferredLanguage(e.target.value as LanguageCode)}
+                    className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-2 text-sm"
+                  >
+                    <option value="en">English</option>
+                    <option value="te">తెలుగు (Telugu)</option>
+                    <option value="hi">हिन्दी (Hindi)</option>
+                  </select>
+                </div>
+                <div>
+                  <label className="mb-1 block text-xs font-semibold text-slate-700">Daily Study Hours</label>
+                  <input
+                    type="number"
+                    min={1}
+                    max={14}
+                    value={dailyStudyHours}
+                    onChange={(e) => setDailyStudyHours(Number(e.target.value))}
+                    className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
+                  />
+                </div>
+              </div>
+
+              <button
+                type="submit"
+                disabled={loading}
+                className="flex w-full items-center justify-center gap-2 rounded-xl bg-indigo-600 px-4 py-2.5 text-sm font-semibold text-white shadow-sm transition hover:bg-indigo-700 disabled:opacity-60"
+              >
+                <span>{loading ? "Saving Workspace..." : "Launch My VidyaSetu Workspace"}</span>
+                <ArrowRight className="h-4 w-4" />
+              </button>
+            </form>
+          )}
+        </div>
+      </div>
+    </div>
+  );
+}

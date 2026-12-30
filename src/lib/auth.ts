@@ -1,0 +1,155 @@
+import crypto from "node:crypto";
+import { cookies } from "next/headers";
+import { getDb } from "./db";
+import type { StudentProfile } from "./types";
+
+export const SESSION_COOKIE_NAME = "vs_session";
+const SESSION_TTL_DAYS = 14;
+
+function getSecret(): string {
+  return process.env.SESSION_SECRET || "vidyasetu-dev-hmac-secret-change-in-prod";
+}
+
+export function hashValue(value: string): string {
+  return crypto.createHmac("sha256", getSecret()).update(value).digest("hex");
+}
+
+export function generateOtpCode(): string {
+  return String(crypto.randomInt(100000, 999999));
+}
+
+export function deriveNameFromEmail(email: string): string {
+  const local = email.split("@")[0] || "Student";
+  const cleaned = local
+    .replace(/[._-]+/g, " ")
+    .replace(/\d+/g, "")
+    .trim();
+  if (!cleaned) return "VidyaSetu Student";
+  return cleaned
+    .split(/\s+/)
+    .map((part) => part.charAt(0).toUpperCase() + part.slice(1).toLowerCase())
+    .join(" ");
+}
+
+export function normalizeIdentifier(identifier: string, channel: "email" | "mobile"): string {
+  const trimmed = identifier.trim();
+  if (channel === "email") {
+    return trimmed.toLowerCase();
+  }
+  const digits = trimmed.replace(/\D/g, "");
+  return digits.length > 10 && digits.startsWith("91") ? digits.slice(-10) : digits;
+}
+
+export function isValidIdentifier(identifier: string, channel: "email" | "mobile"): boolean {
+  if (channel === "email") {
+    return /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(identifier);
+  }
+  return /^[6-9]\d{9}$/.test(identifier) || /^\d{10}$/.test(identifier);
+}
+
+export function createSessionForUser(userId: string, userAgent = ""): string {
+  const db = getDb();
+  const rawToken = crypto.randomBytes(32).toString("hex");
+  const tokenHash = hashValue(rawToken);
+  const expiresAt = new Date(Date.now() + SESSION_TTL_DAYS * 86400 * 1000).toISOString();
+  const id = crypto.randomUUID();
+
+  db.prepare(
+    "INSERT INTO sessions (id, user_id, token_hash, user_agent, expires_at) VALUES (?, ?, ?, ?, ?)"
+  ).run(id, userId, tokenHash, userAgent.slice(0, 200), expiresAt);
+
+  return rawToken;
+}
+
+export function revokeSessionToken(rawToken: string): void {
+  const db = getDb();
+  const tokenHash = hashValue(rawToken);
+  db.prepare("DELETE FROM sessions WHERE token_hash = ?").run(tokenHash);
+}
+
+export async function getAuthenticatedUserId(): Promise<string | null> {
+  const cookieStore = await cookies();
+  const rawToken = cookieStore.get(SESSION_COOKIE_NAME)?.value;
+  if (!rawToken) return null;
+
+  const db = getDb();
+  const tokenHash = hashValue(rawToken);
+  const row = db
+    .prepare("SELECT user_id, expires_at FROM sessions WHERE token_hash = ?")
+    .get(tokenHash) as { user_id: string; expires_at: string } | undefined;
+
+  if (!row) return null;
+  if (new Date(row.expires_at).getTime() <= Date.now()) {
+    db.prepare("DELETE FROM sessions WHERE token_hash = ?").run(tokenHash);
+    return null;
+  }
+
+  return row.user_id;
+}
+
+export function getProfileByUserId(userId: string): StudentProfile | null {
+  const db = getDb();
+  const row = db
+    .prepare("SELECT * FROM student_profiles WHERE user_id = ?")
+    .get(userId) as Record<string, unknown> | undefined;
+
+  if (!row) return null;
+
+  return {
+    userId: String(row.user_id),
+    fullName: String(row.full_name),
+    email: String(row.email || ""),
+    mobile: String(row.mobile || ""),
+    stream: (row.stream as StudentProfile["stream"]) || "engineering",
+    schoolBoard: (row.school_board as StudentProfile["schoolBoard"]) || "TS",
+    schoolClass: String(row.school_class || "10"),
+    interBoard: (row.inter_board as StudentProfile["interBoard"]) || "TGBIE",
+    interYear: String(row.inter_year || "1"),
+    interGroup: (row.inter_group as StudentProfile["interGroup"]) || "MPC",
+    engRegulation: String(row.eng_regulation || "JNTUH-R25"),
+    engYear: String(row.eng_year || "1"),
+    engSemester: String(row.eng_semester || "1"),
+    engBranch: String(row.eng_branch || "CSE"),
+    competitiveTrack: (row.competitive_track as StudentProfile["competitiveTrack"]) || "none",
+    preferredLanguage: (row.preferred_language as StudentProfile["preferredLanguage"]) || "en",
+    dailyStudyHours: Number(row.daily_study_hours ?? 4),
+    onboardingCompleted: Boolean(row.onboarding_completed),
+    xp: Number(row.xp ?? 0),
+    streakDays: Number(row.streak_days ?? 1),
+  };
+}
+
+export function computeStreamKey(profile: Pick<
+  StudentProfile,
+  "stream" | "schoolBoard" | "schoolClass" | "interBoard" | "interYear" | "interGroup" | "engRegulation" | "engYear" | "engSemester" | "competitiveTrack"
+>): string {
+  if (profile.stream === "school") {
+    return `school-${(profile.schoolBoard || "TS").toLowerCase()}-class-${profile.schoolClass}`;
+  }
+  if (profile.stream === "inter") {
+    return `inter-${profile.interBoard.toLowerCase()}-y${profile.interYear}-${profile.interGroup.toLowerCase()}`;
+  }
+  return `${profile.engRegulation.toLowerCase()}-y${profile.engYear}-s${profile.engSemester}`;
+}
+
+export function computeActiveStreamKey(
+  profile: Pick<
+    StudentProfile,
+    | "stream"
+    | "schoolBoard"
+    | "schoolClass"
+    | "interBoard"
+    | "interYear"
+    | "interGroup"
+    | "engRegulation"
+    | "engYear"
+    | "engSemester"
+    | "competitiveTrack"
+  >,
+  mode: "academic" | "competitive" = "academic"
+): string {
+  if (mode === "competitive") {
+    return `competitive-${(profile.competitiveTrack || "none").toLowerCase()}`;
+  }
+  return computeStreamKey(profile);
+}
