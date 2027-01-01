@@ -255,14 +255,14 @@ export default function HomePage() {
     >
       {/* Top Navbar */}
       <header className="sticky top-0 z-30 shrink-0 border-b border-slate-200 bg-white/95 backdrop-blur-xs">
-        <div className="mx-auto flex max-w-7xl flex-wrap items-center justify-between gap-2 px-3 py-2 sm:gap-3 sm:px-4 sm:py-3">
+        <div className="mx-auto flex max-w-7xl items-center justify-between gap-2 px-3 py-2 sm:gap-3 sm:px-4 sm:py-3">
           <div className="flex min-w-0 items-center gap-2 sm:gap-3">
-            <div className="flex h-9 w-9 items-center justify-center rounded-xl bg-indigo-600 text-white shadow-xs">
-              <GraduationCap className="h-5 w-5" />
+            <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-xl bg-indigo-600 text-white shadow-xs sm:h-9 sm:w-9">
+              <GraduationCap className="h-4 w-4 sm:h-5 sm:w-5" />
             </div>
             <div className="min-w-0">
               <div className="flex min-w-0 items-center gap-2">
-                <span className="text-base font-extrabold tracking-tight text-slate-900">VidyaSetu</span>
+                <span className="truncate text-base font-extrabold tracking-tight text-slate-900">VidyaSetu</span>
                 <span className="hidden max-w-[42vw] truncate rounded-full bg-indigo-50 px-2 py-0.5 text-[11px] font-bold text-indigo-700 ring-1 ring-indigo-200 sm:inline-flex">
                   {streamDisplay}
                 </span>
@@ -278,36 +278,43 @@ export default function HomePage() {
             </div>
           </div>
 
-          <div className="flex flex-wrap items-center justify-end gap-1.5 sm:gap-2">
+          <div className="flex shrink-0 items-center justify-end gap-1.5 sm:gap-2">
             <ThemeToggle />
             <button
               type="button"
               onClick={() => setEditingStream(true)}
-              className="inline-flex items-center gap-1.5 rounded-xl border border-slate-200 bg-white px-3 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-50"
+              aria-label="Switch Study Stream"
+              className="inline-flex h-9 items-center justify-center gap-1.5 rounded-xl border border-slate-200 bg-white px-2.5 text-xs font-semibold text-slate-700 hover:bg-slate-50 sm:h-auto sm:px-3 sm:py-1.5"
             >
-              <SlidersHorizontal className="h-3.5 w-3.5 text-indigo-600" />
-              Switch Study Stream
+              <SlidersHorizontal className="h-4 w-4 text-indigo-600 sm:h-3.5 sm:w-3.5" />
+              <span className="hidden sm:inline">Switch Study Stream</span>
             </button>
             <Link
               href="/profile"
-              className="inline-flex items-center gap-1.5 rounded-xl border border-slate-200 bg-white px-3 py-1.5 text-xs font-semibold text-slate-700 hover:bg-indigo-50 hover:text-indigo-700"
+              aria-label="Profile"
+              className="inline-flex h-9 items-center justify-center gap-1.5 rounded-xl border border-slate-200 bg-white px-2.5 text-xs font-semibold text-slate-700 hover:bg-indigo-50 hover:text-indigo-700 sm:h-auto sm:px-3 sm:py-1.5"
             >
-              <UserRound className="h-3.5 w-3.5" />
-              Profile
+              <UserRound className="h-4 w-4 sm:h-3.5 sm:w-3.5" />
+              <span className="hidden sm:inline">Profile</span>
             </Link>
             <button
               type="button"
               onClick={handleLogout}
-              className="inline-flex items-center gap-1 rounded-xl border border-slate-200 bg-white px-3 py-1.5 text-xs font-semibold text-slate-600 hover:bg-rose-50 hover:text-rose-700"
+              aria-label="Logout"
+              className="inline-flex h-9 items-center justify-center gap-1 rounded-xl border border-slate-200 bg-white px-2.5 text-xs font-semibold text-slate-600 hover:bg-rose-50 hover:text-rose-700 sm:h-auto sm:px-3 sm:py-1.5"
             >
-              <LogOut className="h-3.5 w-3.5" />
-              Logout
+              <LogOut className="h-4 w-4 sm:h-3.5 sm:w-3.5" />
+              <span className="hidden sm:inline">Logout</span>
             </button>
           </div>
         </div>
 
-        {/* Navigation Tabs */}
-        <div className="mx-auto flex max-w-7xl min-w-0 gap-1 overflow-x-auto overscroll-x-contain px-3 pb-2 sm:px-4">
+        {/* Navigation Tabs (Hidden on mobile when inside Chat for full-screen chat feel) */}
+        <div
+          className={`mx-auto max-w-7xl min-w-0 gap-1 overflow-x-auto overscroll-x-contain px-3 pb-2 sm:flex sm:px-4 ${
+            activeTab === "chat" ? "hidden" : "flex"
+          }`}
+        >
           {tabs.map((tab) => {
             const Icon = tab.icon;
             const active = activeTab === tab.id;
@@ -341,14 +348,14 @@ export default function HomePage() {
           })}
           <Link
             href="/coding"
-            className="inline-flex min-h-11 shrink-0 items-center gap-1.5 rounded-xl bg-slate-900 px-3.5 py-2 text-xs font-bold text-white transition hover:bg-indigo-700"
+            className="inline-flex min-h-10 shrink-0 items-center gap-1.5 rounded-xl bg-slate-900 px-3.5 py-2 text-xs font-bold text-white transition hover:bg-indigo-700"
           >
             <Code2 className="h-3.5 w-3.5 text-emerald-400" />
             <span>Coding Lab</span>
           </Link>
           <Link
             href="/updates"
-            className="inline-flex min-h-11 shrink-0 items-center gap-1.5 rounded-xl border border-indigo-200 bg-indigo-50 px-3.5 py-2 text-xs font-bold text-indigo-800 transition hover:bg-indigo-100"
+            className="inline-flex min-h-10 shrink-0 items-center gap-1.5 rounded-xl border border-indigo-200 bg-indigo-50 px-3.5 py-2 text-xs font-bold text-indigo-800 transition hover:bg-indigo-100"
           >
             <Bell className="h-3.5 w-3.5" />
             <span>Updates</span>

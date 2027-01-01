@@ -1679,7 +1679,7 @@ export function CodingLab({ userId, userName, scopeLabel }: CodingLabProps) {
 
       {/* Compact Action Toolbar */}
       <div
-        className={`flex shrink-0 flex-wrap items-center justify-between gap-2 border-b px-3 py-1.5 ${
+        className={`flex shrink-0 items-center justify-between gap-1.5 overflow-x-auto border-b px-2 py-1.5 sm:px-3 ${
           isDark ? "border-slate-800 bg-slate-900/95" : "border-slate-300 bg-white"
         }`}
       >
@@ -1688,7 +1688,7 @@ export function CodingLab({ userId, userName, scopeLabel }: CodingLabProps) {
             aria-label="Select programming language"
             value={language}
             onChange={(e) => handleSwitchLanguage(e.target.value as CodingLanguageId)}
-            className={`min-h-10 rounded-md border px-2 py-2 text-xs font-bold focus:border-indigo-500 focus:outline-none ${
+            className={`min-h-9 max-w-[140px] rounded-md border px-2 py-1.5 text-xs font-bold focus:border-indigo-500 focus:outline-none sm:min-h-10 sm:max-w-none sm:py-2 ${
               isDark
                 ? "border-slate-700 bg-slate-800 text-white"
                 : "border-slate-300 bg-slate-50 text-slate-900"

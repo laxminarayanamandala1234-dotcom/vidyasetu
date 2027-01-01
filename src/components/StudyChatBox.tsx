@@ -282,7 +282,7 @@ function latestThreadExplanation(messages: LocalChatMsg[]): ChatExplanation | nu
 const LANG_META: Record<LanguageCode, { label: string; placeholder: string }> = {
   en: {
     label: "English",
-    placeholder: "Ask anything in English (Shift+Enter for newline)...",
+    placeholder: "Ask anything in English...",
   },
   te: {
     label: "తెలుగు",
@@ -803,7 +803,6 @@ export function StudyChatBox({
   const threadsStorageKey = `vidyasetu_chats_v2_${userId}_${scopeKey || syllabusMode}${modeKey}`;
   const activeThreadStorageKey = `${threadsStorageKey}_active`;
 
-  // Load saved chats, migrating the previous single-thread cache when present.
   useEffect(() => {
     let active = true;
     const controller = new AbortController();
@@ -910,7 +909,6 @@ export function StudyChatBox({
     };
   }, [syllabusMode, generalMode, legacyStorageKey, threadsStorageKey, activeThreadStorageKey]);
 
-  // Keep the selected chat's transcript and auto-title in the thread list.
   useEffect(() => {
     if (
       !historyLoaded ||
@@ -954,14 +952,12 @@ export function StudyChatBox({
     activeThreadStorageKey,
   ]);
 
-  // Smart auto-scroll: only scroll if user hasn't manually scrolled up
   useEffect(() => {
     if (!userScrolledUpRef.current) {
       endRef.current?.scrollIntoView({ behavior: streaming ? "auto" : "smooth" });
     }
   }, [messages, waitingFirstToken, streaming]);
 
-  // Auto-grow textarea height
   useEffect(() => {
     const el = textareaRef.current;
     if (!el) return;
@@ -969,7 +965,6 @@ export function StudyChatBox({
     el.style.height = `${Math.min(140, Math.max(40, el.scrollHeight))}px`;
   }, [input]);
 
-  // Abort in-flight stream on unmount
   useEffect(() => {
     return () => {
       abortRef.current?.abort();
@@ -1332,7 +1327,6 @@ export function StudyChatBox({
       } catch (err) {
         flushStreamDelta(assistantPlaceholderId);
         if (err instanceof DOMException && err.name === "AbortError") {
-          // User clicked Stop Generating — keep whatever streamed so far
           if (photoAttachments.length > 0 && messageForTutor === query) {
             setPhotos(photoAttachments.map((photo) => ({ ...photo, preview: URL.createObjectURL(photo.file) })));
           }
@@ -1380,6 +1374,7 @@ export function StudyChatBox({
       userId,
       scopeKey,
       language,
+      languageStyle,
       syllabusMode,
       generalMode,
       activeNoteContext,
@@ -1774,8 +1769,8 @@ export function StudyChatBox({
         }}
         className={
           emptyChat
-            ? "flex w-full max-w-3xl shrink-0 items-end gap-2 rounded-full border border-slate-300 bg-white p-2 shadow-md focus-within:border-indigo-400 focus-within:ring-4 focus-within:ring-indigo-100"
-            : "flex shrink-0 items-end gap-2 border-t border-slate-200 p-3"
+            ? "flex w-full max-w-3xl shrink-0 items-end gap-1.5 rounded-3xl border border-slate-300 bg-white p-1.5 shadow-md focus-within:border-indigo-400 focus-within:ring-4 focus-within:ring-indigo-100 sm:gap-2 sm:rounded-full sm:p-2"
+            : "flex shrink-0 items-end gap-1.5 border-t border-slate-200 bg-white p-2 sm:gap-2 sm:p-3"
         }
       >
         <div className="relative shrink-0">
@@ -1785,7 +1780,7 @@ export function StudyChatBox({
             aria-expanded={attachmentMenuOpen}
             disabled={!historyLoaded || streaming}
             onClick={() => setAttachmentMenuOpen((open) => !open)}
-            className="flex h-11 w-11 items-center justify-center rounded-full text-slate-700 hover:bg-slate-100 disabled:opacity-50"
+            className="flex h-10 w-10 items-center justify-center rounded-full text-slate-700 hover:bg-slate-100 disabled:opacity-50 sm:h-11 sm:w-11"
           >
             <Plus className="h-5 w-5" />
           </button>
@@ -1869,40 +1864,42 @@ export function StudyChatBox({
             }
           }}
           placeholder={LANG_META[language].placeholder}
-          className={`max-h-[140px] min-h-[40px] min-w-0 flex-1 resize-none bg-transparent px-3.5 py-2 text-sm outline-none disabled:opacity-50 ${
-            emptyChat ? "border-0" : "rounded-xl border border-slate-300 focus:border-indigo-500 focus:ring-2 focus:ring-indigo-100"
+          className={`max-h-[140px] min-h-[40px] min-w-0 flex-1 resize-none bg-transparent px-2 py-2 text-sm outline-none disabled:opacity-50 sm:px-3.5 ${
+            emptyChat ? "border-0" : "rounded-2xl border border-slate-300 focus:border-indigo-500 focus:ring-2 focus:ring-indigo-100"
           }`}
         />
 
         <button
-            type="button"
-            onClick={voice.toggle}
-            disabled={!historyLoaded || streaming}
-            title={voice.listening ? "Stop voice input" : "Speak in Chrome/Edge"}
-            className={`flex h-11 w-11 shrink-0 items-center justify-center rounded-full transition disabled:opacity-50 ${
-              voice.listening ? "animate-pulse bg-rose-50 text-rose-600" : "text-slate-600 hover:bg-slate-100"
-            }`}
+          type="button"
+          onClick={voice.toggle}
+          disabled={!historyLoaded || streaming}
+          title={voice.listening ? "Stop voice input" : "Speak in Chrome/Edge"}
+          className={`flex h-10 w-10 shrink-0 items-center justify-center rounded-full transition disabled:opacity-50 sm:h-11 sm:w-11 ${
+            voice.listening ? "animate-pulse bg-rose-50 text-rose-600" : "text-slate-600 hover:bg-slate-100"
+          }`}
         >
-            {voice.listening ? <MicOff className="h-4 w-4" /> : <Mic className="h-4 w-4" />}
+          {voice.listening ? <MicOff className="h-4 w-4" /> : <Mic className="h-4 w-4" />}
         </button>
 
         {streaming ? (
           <button
             type="button"
             onClick={stopGenerating}
-            className="inline-flex h-11 shrink-0 items-center gap-1.5 rounded-full bg-rose-600 px-4 text-xs font-bold text-white hover:bg-rose-700"
+            aria-label="Stop generating"
+            className="inline-flex h-10 w-10 shrink-0 items-center justify-center gap-1.5 rounded-full bg-rose-600 text-xs font-bold text-white hover:bg-rose-700 sm:h-11 sm:w-auto sm:px-4"
           >
             <Square className="h-3.5 w-3.5 fill-current" />
-            <span>Stop</span>
+            <span className="hidden sm:inline">Stop</span>
           </button>
         ) : (
           <button
             type="submit"
             disabled={(!input.trim() && photos.length === 0) || !historyLoaded}
-            className="inline-flex h-11 shrink-0 items-center gap-1.5 rounded-full bg-indigo-600 px-4 text-xs font-bold text-white hover:bg-indigo-700 disabled:opacity-50"
+            aria-label="Send message"
+            className="inline-flex h-10 w-10 shrink-0 items-center justify-center gap-1.5 rounded-full bg-indigo-600 text-xs font-bold text-white hover:bg-indigo-700 disabled:opacity-50 sm:h-11 sm:w-auto sm:px-4"
           >
-            <Send className="h-3.5 w-3.5" />
-            <span>Send</span>
+            <Send className="h-4 w-4 sm:h-3.5 sm:w-3.5" />
+            <span className="hidden sm:inline">Send</span>
           </button>
         )}
       </form>
@@ -2069,7 +2066,7 @@ export function StudyChatBox({
 
       <section className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden">
       {/* Header */}
-      <div className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-b border-slate-200 px-3 py-2.5 sm:px-4 sm:py-3">
+      <div className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-b border-slate-200 px-3 py-2 sm:px-4 sm:py-3">
         <div className="flex min-w-0 items-center gap-2">
           <div className="hidden h-8 w-8 shrink-0 items-center justify-center rounded-xl bg-indigo-600 text-white sm:flex">
             <Bot className="h-4 w-4" />
@@ -2084,27 +2081,27 @@ export function StudyChatBox({
           </div>
         </div>
 
-        <div className="flex w-full flex-wrap items-center justify-between gap-2 sm:w-auto sm:justify-end">
+        <div className="flex w-full flex-nowrap items-center gap-1.5 overflow-x-auto pb-0.5 sm:w-auto sm:flex-wrap sm:justify-end sm:gap-2 sm:overflow-visible sm:pb-0">
           {onOpenHomework && (
             <button
               type="button"
               onClick={onOpenHomework}
-              className="inline-flex min-h-11 items-center gap-1.5 rounded-lg border border-indigo-200 bg-indigo-50 px-2.5 text-xs font-semibold text-indigo-800"
+              className="inline-flex min-h-9 shrink-0 items-center gap-1.5 rounded-lg border border-indigo-200 bg-indigo-50 px-2.5 text-xs font-semibold text-indigo-800 sm:min-h-11"
             >
-              <BookOpenCheck className="h-4 w-4" /> Homework
+              <BookOpenCheck className="h-3.5 w-3.5 sm:h-4 sm:w-4" /> Homework
             </button>
           )}
-          <div role="group" aria-label="Chat mode" className="inline-flex min-h-11 items-center rounded-xl bg-slate-100 p-1">
-            <button type="button" aria-pressed={!generalMode} onClick={() => setChatMode("syllabus")} className={`min-h-9 rounded-lg px-2.5 text-[11px] font-bold ${!generalMode ? "bg-white text-indigo-700 shadow-sm" : "text-slate-600"}`}>Syllabus</button>
-            <button type="button" aria-pressed={generalMode} onClick={() => setChatMode("general")} className={`min-h-9 rounded-lg px-2.5 text-[11px] font-bold ${generalMode ? "bg-white text-indigo-700 shadow-sm" : "text-slate-600"}`}>General doubt</button>
+          <div role="group" aria-label="Chat mode" className="inline-flex min-h-9 shrink-0 items-center rounded-xl bg-slate-100 p-1 sm:min-h-11">
+            <button type="button" aria-pressed={!generalMode} onClick={() => setChatMode("syllabus")} className={`min-h-7 rounded-lg px-2.5 text-[11px] font-bold sm:min-h-9 ${!generalMode ? "bg-white text-indigo-700 shadow-sm" : "text-slate-600"}`}>Syllabus</button>
+            <button type="button" aria-pressed={generalMode} onClick={() => setChatMode("general")} className={`min-h-7 whitespace-nowrap rounded-lg px-2.5 text-[11px] font-bold sm:min-h-9 ${generalMode ? "bg-white text-indigo-700 shadow-sm" : "text-slate-600"}`}>General doubt</button>
           </div>
           {(language === "te" || language === "hi") && (
-            <div role="group" aria-label="Reply writing style" className="inline-flex min-h-11 items-center rounded-xl bg-slate-100 p-1">
-              <button type="button" aria-pressed={languageStyle === "native"} onClick={() => setLanguageStyle("native")} className={`min-h-9 rounded-lg px-2 text-[10px] font-bold ${languageStyle === "native" ? "bg-white text-indigo-700 shadow-sm" : "text-slate-600"}`}>Native script</button>
-              <button type="button" aria-pressed={languageStyle === (language === "te" ? "tenglish" : "hinglish")} onClick={() => setLanguageStyle(language === "te" ? "tenglish" : "hinglish")} className={`min-h-9 rounded-lg px-2 text-[10px] font-bold ${languageStyle !== "native" ? "bg-white text-indigo-700 shadow-sm" : "text-slate-600"}`}>{language === "te" ? "Tenglish" : "Hinglish"}</button>
+            <div role="group" aria-label="Reply writing style" className="inline-flex min-h-9 shrink-0 items-center rounded-xl bg-slate-100 p-1 sm:min-h-11">
+              <button type="button" aria-pressed={languageStyle === "native"} onClick={() => setLanguageStyle("native")} className={`min-h-7 whitespace-nowrap rounded-lg px-2 text-[10px] font-bold sm:min-h-9 ${languageStyle === "native" ? "bg-white text-indigo-700 shadow-sm" : "text-slate-600"}`}>Native script</button>
+              <button type="button" aria-pressed={languageStyle === (language === "te" ? "tenglish" : "hinglish")} onClick={() => setLanguageStyle(language === "te" ? "tenglish" : "hinglish")} className={`min-h-7 whitespace-nowrap rounded-lg px-2 text-[10px] font-bold sm:min-h-9 ${languageStyle !== "native" ? "bg-white text-indigo-700 shadow-sm" : "text-slate-600"}`}>{language === "te" ? "Tenglish" : "Hinglish"}</button>
             </div>
           )}
-          <div className="flex items-center gap-1 lg:hidden">
+          <div className="flex shrink-0 items-center gap-1 lg:hidden">
             <button
               type="button"
               onClick={() => {
@@ -2112,7 +2109,7 @@ export function StudyChatBox({
                 setExplanationMobileOpen(false);
                 setHistoryMobileOpen(true);
               }}
-              className="inline-flex min-h-10 items-center gap-1.5 rounded-lg px-2 text-xs font-semibold text-slate-600 hover:bg-slate-100"
+              className="inline-flex min-h-9 items-center gap-1 rounded-lg px-2 text-xs font-semibold text-slate-600 hover:bg-slate-100"
             >
               <Menu className="h-4 w-4" />
               History
@@ -2124,20 +2121,20 @@ export function StudyChatBox({
                 setHistoryMobileOpen(false);
                 setExplanationMobileOpen(true);
               }}
-              className="inline-flex min-h-10 items-center gap-1.5 rounded-lg px-2 text-xs font-semibold text-slate-600 hover:bg-slate-100"
+              className="inline-flex min-h-9 items-center gap-1 rounded-lg px-2 text-xs font-semibold text-slate-600 hover:bg-slate-100"
             >
               <Info className="h-4 w-4" />
               Explain
             </button>
           </div>
-          <div className="inline-flex items-center gap-1 rounded-xl bg-slate-100 p-1">
+          <div className="inline-flex shrink-0 items-center gap-1 rounded-xl bg-slate-100 p-1">
             <Languages className="ml-1.5 h-3.5 w-3.5 text-slate-500" />
             {PRIMARY_LANGUAGES.map((code) => (
               <button
                 key={code}
                 type="button"
                 onClick={() => selectLanguage(code)}
-                className={`rounded-lg px-2.5 py-1 text-xs font-bold transition ${
+                className={`rounded-lg px-2 py-1 text-xs font-bold transition sm:px-2.5 ${
                   language === code ? "bg-white text-indigo-700 shadow-xs" : "text-slate-600"
                 }`}
               >
@@ -2152,7 +2149,7 @@ export function StudyChatBox({
               const selectedLanguage = event.currentTarget.value;
               if (isLanguageCode(selectedLanguage)) selectLanguage(selectedLanguage);
             }}
-            className="max-w-[150px] rounded-xl border border-slate-200 bg-white px-2.5 py-1.5 text-xs font-semibold text-slate-700 outline-none focus:border-indigo-500 focus:ring-2 focus:ring-indigo-100"
+            className="shrink-0 max-w-[140px] rounded-xl border border-slate-200 bg-white px-2 py-1.5 text-xs font-semibold text-slate-700 outline-none focus:border-indigo-500 focus:ring-2 focus:ring-indigo-100 sm:max-w-[150px] sm:px-2.5"
           >
             <option value="">More languages</option>
             {ADDITIONAL_LANGUAGES.map((code) => (

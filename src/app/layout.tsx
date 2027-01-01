@@ -13,6 +13,8 @@ export const metadata: Metadata = {
 export const viewport: Viewport = {
   width: "device-width",
   initialScale: 1,
+  maximumScale: 1,
+  userScalable: false,
   viewportFit: "cover",
 };
 
@@ -22,8 +24,8 @@ export default function RootLayout({
   children: React.ReactNode;
 }>) {
   return (
-    <html lang="en" suppressHydrationWarning>
-      <body className="min-h-dvh overflow-x-hidden bg-slate-50 text-slate-900 antialiased">
+    <html lang="en" className="overflow-x-hidden" suppressHydrationWarning>
+      <body className="min-h-dvh w-full max-w-[100vw] overflow-x-hidden bg-slate-50 text-slate-900 antialiased">
         <ThemeProvider>
           {children}
           <OfflineStatus />

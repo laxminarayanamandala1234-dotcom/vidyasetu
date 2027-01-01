@@ -34,5 +34,9 @@ export default function CodingPage() {
     };
   }, []);
 
-  return <CodingLab userId={userId} userName={userName} scopeLabel={scopeLabel} />;
+  return (
+    <div className="min-h-dvh w-full max-w-[100vw] overflow-x-hidden bg-slate-950">
+      <CodingLab userId={userId} userName={userName} scopeLabel={scopeLabel} />
+    </div>
+  );
 }

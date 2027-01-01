@@ -225,10 +225,10 @@ export function AuthOnboarding({ existingProfile, onComplete }: AuthOnboardingPr
   }
 
   return (
-    <div className="mx-auto flex min-h-[85vh] max-w-5xl flex-col justify-center px-4 py-8">
-      <div className="grid gap-8 lg:grid-cols-12 lg:items-center">
+    <div className="mx-auto flex min-h-[100dvh] w-full max-w-5xl flex-col justify-center px-3 py-6 sm:px-4 sm:py-8">
+      <div className="grid gap-6 sm:gap-8 lg:grid-cols-12 lg:items-center">
         {/* Left Hero Pitch */}
-        <div className="space-y-5 lg:col-span-5">
+        <div className="space-y-4 sm:space-y-5 lg:col-span-5">
           <div className="inline-flex items-center gap-2 rounded-full bg-indigo-50 px-3 py-1 text-xs font-semibold text-indigo-700 ring-1 ring-indigo-200">
             <ShieldCheck className="h-3.5 w-3.5" />
             Multi-User Isolated Student Workspace
@@ -242,7 +242,7 @@ export function AuthOnboarding({ existingProfile, onComplete }: AuthOnboardingPr
             <strong>B.Tech JNTUH R25</strong> — with scoped notes, visual diagrams, step-by-step code traces,
             multilingual voice chat, and WhatsApp sharing.
           </p>
-          <div className="grid grid-cols-2 gap-3 text-xs">
+          <div className="hidden grid-cols-2 gap-3 text-xs sm:grid">
             {[
               { title: "Strict Syllabus Scope", desc: "Only your selected class / JNTUH R25 sem" },
               { title: "EN • తెలుగు • हिन्दी", desc: "Multilingual chat & read-aloud" },
@@ -258,7 +258,7 @@ export function AuthOnboarding({ existingProfile, onComplete }: AuthOnboardingPr
         </div>
 
         {/* Right Card */}
-        <div className="rounded-2xl border border-slate-200 bg-white p-6 shadow-lg lg:col-span-7">
+        <div className="w-full rounded-2xl border border-slate-200 bg-white p-4 shadow-lg sm:p-6 lg:col-span-7">
           {step === "auth" ? (
             <div>
               <div className="mb-5">
