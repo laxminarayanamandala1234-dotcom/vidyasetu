@@ -1,6 +1,6 @@
 import { getTopicNoteContent } from "@/data/notes-content";
 import { getScopedSubjects, SYLLABUS_CATALOG } from "@/data/syllabus-catalog";
-import type { LanguageCode, StudentProfile, SyllabusSubject, SyllabusTopic } from "./types";
+import type { StudentProfile, SyllabusSubject, SyllabusTopic } from "./types";
 import { performLiveWebSearch, truncateAtSentenceBoundary, type WebSearchResult } from "./web-search";
 import { getGeminiClient } from "./vision";
 
@@ -202,7 +202,7 @@ function findBestTopicMatch(
 
 export async function generateTutorReply(params: {
   query: string;
-  language: LanguageCode;
+  language: "en" | "te" | "hi";
   profile: StudentProfile;
   activeTopicId?: string;
 }): Promise<TutorReply> {

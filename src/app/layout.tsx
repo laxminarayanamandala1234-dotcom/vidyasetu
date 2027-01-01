@@ -1,10 +1,19 @@
-import type { Metadata } from "next";
+import type { Metadata, Viewport } from "next";
+import { ThemeProvider } from "@/components/ThemeProvider";
+import { OfflineStatus } from "@/components/OfflineStatus";
 import "./globals.css";
 
 export const metadata: Metadata = {
   title: "VidyaSetu — Multi-User Student Learning Workspace",
   description:
     "Unified preparation workspace for School (Classes 5-10), Intermediate, JEE/EAMCET/NEET, and B.Tech JNTUH R25 with smart planner, diagrams, step-by-step programs, multilingual chat & game arena.",
+  manifest: "/manifest.webmanifest",
+};
+
+export const viewport: Viewport = {
+  width: "device-width",
+  initialScale: 1,
+  viewportFit: "cover",
 };
 
 export default function RootLayout({
@@ -13,8 +22,13 @@ export default function RootLayout({
   children: React.ReactNode;
 }>) {
   return (
-    <html lang="en">
-      <body className="min-h-screen bg-slate-50 text-slate-900 antialiased">{children}</body>
+    <html lang="en" suppressHydrationWarning>
+      <body className="min-h-dvh overflow-x-hidden bg-slate-50 text-slate-900 antialiased">
+        <ThemeProvider>
+          {children}
+          <OfflineStatus />
+        </ThemeProvider>
+      </body>
     </html>
   );
 }

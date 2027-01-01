@@ -1,6 +1,7 @@
 "use client";
 
 import React, { useCallback, useEffect, useRef, useState } from "react";
+import dynamic from "next/dynamic";
 import {
   Camera,
   Check,
@@ -10,21 +11,25 @@ import {
   Download,
   ExternalLink,
   Eye,
-  Globe,
-  ImagePlus,
-  Mic,
-  MicOff,
   RotateCcw,
   Search,
   Share2,
   Sparkles,
-  Upload,
   X,
 } from "lucide-react";
 import type { LanguageCode, StudentProfile, SyllabusMode, SyllabusSubject, SyllabusTopic } from "@/lib/types";
-import { useVoiceRecognition } from "@/lib/useVoiceRecognition";
 import type { DualSearchResponse, NoteSourceType, SearchResultItem } from "@/lib/web-search";
 import { buildWhatsAppUrl } from "@/lib/whatsapp";
+import { isLikelyMathQuestion } from "@/lib/math-question";
+import { SpeechControls } from "@/components/SpeechControls";
+import { useSelectedSpeechLanguage } from "@/lib/speech";
+import { NoteCardRenderer } from "@/components/NoteCardRenderer";
+import { VideoExplanationButton } from "@/components/VideoExplanationButton";
+
+const MarkdownMath = dynamic(
+  () => import("@/components/MarkdownMath").then((module) => module.MarkdownMath),
+  { ssr: false, loading: () => <span className="animate-pulse text-slate-400">Rendering…</span> }
+);
 
 interface ImageSearchApiResult {
   status: "success";
@@ -56,8 +61,7 @@ interface SearchBarWithVisionProps {
   activeTopic: SyllabusTopic | null;
   onSelectLocalTopic: (subjectId: string, topicId: string) => void;
   onAskTutorAboutNote?: (note: { title: string; snippet: string; subject?: string }) => void;
-  onToggleImportPanel: () => void;
-  importPanelSlot?: React.ReactNode;
+  onOpenHomework?: () => void;
 }
 
 const ALLOWED_RAW_TYPES = new Set(["image/jpeg", "image/png", "image/webp"]);
@@ -84,53 +88,8 @@ const SOURCE_BADGE_MAP: Record<NoteSourceType, { label: string; className: strin
   },
 };
 
-function renderSafeInline(text: string): React.ReactNode[] {
-  const parts = text.split(/(\*\*[^*]+\*\*|`[^`]+`)/g);
-  return parts.map((part, idx) => {
-    if (part.startsWith("**") && part.endsWith("**") && part.length > 4) {
-      return (
-        <strong key={idx} className="font-bold text-slate-950">
-          {part.slice(2, -2)}
-        </strong>
-      );
-    }
-    if (part.startsWith("`") && part.endsWith("`") && part.length > 2) {
-      return (
-        <code key={idx} className="rounded bg-slate-100 px-1 py-0.5 font-mono text-[11px] text-indigo-800">
-          {part.slice(1, -1)}
-        </code>
-      );
-    }
-    return <React.Fragment key={idx}>{part}</React.Fragment>;
-  });
-}
-
 function SafeMarkdownBlock({ text }: { text: string }) {
-  const lines = text.split("\n");
-  return (
-    <div className="space-y-1.5 text-xs leading-relaxed text-slate-800">
-      {lines.map((line, i) => {
-        const trimmed = line.trim();
-        if (!trimmed) return <div key={i} className="h-1" />;
-        if (/^#{1,4}\s+/.test(trimmed)) {
-          return (
-            <div key={i} className="pt-1 text-xs font-extrabold text-slate-950">
-              {renderSafeInline(trimmed.replace(/^#{1,4}\s+/, ""))}
-            </div>
-          );
-        }
-        if (/^[•*-]\s+/.test(trimmed)) {
-          return (
-            <div key={i} className="flex items-start gap-2 pl-1">
-              <span className="mt-1.5 h-1.5 w-1.5 shrink-0 rounded-full bg-indigo-500" />
-              <span>{renderSafeInline(trimmed.replace(/^[•*-]\s+/, ""))}</span>
-            </div>
-          );
-        }
-        return <div key={i}>{renderSafeInline(trimmed)}</div>;
-      })}
-    </div>
-  );
+  return <MarkdownMath text={text} className="text-xs leading-relaxed text-slate-800" />;
 }
 
 async function compressImageToJpeg(file: Blob): Promise<Blob> {
@@ -253,15 +212,18 @@ export function SearchBarWithVision({
   activeTopic,
   onSelectLocalTopic,
   onAskTutorAboutNote,
-  onToggleImportPanel,
-  importPanelSlot,
+  onOpenHomework,
 }: SearchBarWithVisionProps) {
+  const [speechLanguage] = useSelectedSpeechLanguage(profile.preferredLanguage, profile.userId);
   const [searchQuery, setSearchQuery] = useState("");
-  const [voiceLang, setVoiceLang] = useState<LanguageCode>(profile.preferredLanguage || "en");
+  const voiceLang = speechLanguage;
   const [narrowToSubject, setNarrowToSubject] = useState(false);
   const [searching, setSearching] = useState(false);
   const [searchError, setSearchError] = useState<string | null>(null);
   const [searchResult, setSearchResult] = useState<DualSearchResponse | null>(null);
+  const [mathSolution, setMathSolution] = useState<string | null>(null);
+  const [mathSolutionError, setMathSolutionError] = useState<string | null>(null);
+  const [solvingMath, setSolvingMath] = useState(false);
 
   // Image / Camera Search state
   const [draggingOver, setDraggingOver] = useState(false);
@@ -285,11 +247,8 @@ export function SearchBarWithVision({
   const galleryInputRef = useRef<HTMLInputElement | null>(null);
   const nativeCameraInputRef = useRef<HTMLInputElement | null>(null);
   const abortControllerRef = useRef<AbortController | null>(null);
+  const mathSolveAbortRef = useRef<AbortController | null>(null);
   const debounceRef = useRef<ReturnType<typeof setTimeout> | null>(null);
-
-  useEffect(() => {
-    setVoiceLang(profile.preferredLanguage || "en");
-  }, [profile.preferredLanguage]);
 
   // Cleanup preview URL on change / unmount
   useEffect(() => {
@@ -314,6 +273,7 @@ export function SearchBarWithVision({
     return () => {
       stopCameraStream();
       abortControllerRef.current?.abort();
+      mathSolveAbortRef.current?.abort();
       if (debounceRef.current) clearTimeout(debounceRef.current);
     };
   }, [stopCameraStream]);
@@ -373,11 +333,15 @@ export function SearchBarWithVision({
       if (!q) return;
 
       abortControllerRef.current?.abort();
+      mathSolveAbortRef.current?.abort();
       const controller = new AbortController();
       abortControllerRef.current = controller;
 
       setSearching(true);
       setSearchError(null);
+      setMathSolution(null);
+      setMathSolutionError(null);
+      setSolvingMath(false);
       try {
         const scopeParams = deriveNormalizedScopeParams(
           profile,
@@ -389,6 +353,46 @@ export function SearchBarWithVision({
         );
         const params = new URLSearchParams({ q, ...scopeParams });
         if (options?.skipFallback) params.set("skip_fallback", "true");
+
+        if (!options?.skipFallback && isLikelyMathQuestion(q)) {
+          const solveController = new AbortController();
+          mathSolveAbortRef.current = solveController;
+          setSolvingMath(true);
+          void fetch("/api/search/solve", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ question: q, language: voiceLang, scope: scopeParams }),
+            signal: solveController.signal,
+          })
+            .then(async (solveResponse) => {
+              const result = (await solveResponse.json()) as {
+                solution?: unknown;
+                error?: unknown;
+              };
+              if (!solveResponse.ok || typeof result.solution !== "string") {
+                setMathSolutionError(
+                  typeof result.error === "string"
+                    ? result.error
+                    : "Could not generate the worked solution. Please retry."
+                );
+                return;
+              }
+              setMathSolution(result.solution);
+            })
+            .catch((error: unknown) => {
+              if (solveController.signal.aborted) return;
+              setMathSolutionError(
+                error instanceof Error
+                  ? error.message
+                  : "Network error while generating the worked solution."
+              );
+            })
+            .finally(() => {
+              if (mathSolveAbortRef.current === solveController) {
+                setSolvingMath(false);
+              }
+            });
+        }
 
         const res = await fetch(`/api/search?${params.toString()}`, {
           signal: controller.signal,
@@ -425,15 +429,6 @@ export function SearchBarWithVision({
       if (debounceRef.current) clearTimeout(debounceRef.current);
     };
   }, [searchQuery, narrowToSubject, executeSearch]);
-
-  const voice = useVoiceRecognition({
-    language: voiceLang,
-    onInterim: (interim) => setSearchQuery(interim),
-    onFinal: (finalText) => {
-      setSearchQuery(finalText);
-      executeSearch(finalText);
-    },
-  });
 
   async function acceptImageFile(file: File | Blob, label = "photo.jpg") {
     setImageError(null);
@@ -557,31 +552,6 @@ export function SearchBarWithVision({
     }
   }
 
-  function handlePaste(e: React.ClipboardEvent) {
-    const items = e.clipboardData?.items;
-    if (!items) return;
-    for (let i = 0; i < items.length; i++) {
-      const item = items[i];
-      if (item.type.startsWith("image/")) {
-        const file = item.getAsFile();
-        if (file) {
-          e.preventDefault();
-          acceptImageFile(file, file.name || "pasted-image.png");
-        }
-        return;
-      }
-    }
-  }
-
-  function handleDrop(e: React.DragEvent) {
-    e.preventDefault();
-    setDraggingOver(false);
-    const file = e.dataTransfer?.files?.[0];
-    if (file && file.type.startsWith("image/")) {
-      acceptImageFile(file, file.name);
-    }
-  }
-
   async function copyImageAnswer() {
     if (!imageResult) return;
     const text = [
@@ -611,46 +581,7 @@ export function SearchBarWithVision({
   };
 
   return (
-    <div
-      onPaste={handlePaste}
-      onDragOver={(e) => {
-        e.preventDefault();
-        setDraggingOver(true);
-      }}
-      onDragLeave={() => setDraggingOver(false)}
-      onDrop={handleDrop}
-      className={`rounded-2xl border bg-white p-4 shadow-xs transition ${
-        draggingOver ? "border-indigo-500 bg-indigo-50/40 ring-2 ring-indigo-200" : "border-indigo-200/80"
-      }`}
-    >
-      {/* Hidden Gallery & Native Mobile Camera Inputs */}
-      <input
-        ref={galleryInputRef}
-        type="file"
-        accept="image/jpeg,image/png,image/webp"
-        className="hidden"
-        onChange={(e) => {
-          const f = e.target.files?.[0];
-          if (f) acceptImageFile(f, f.name);
-          e.target.value = "";
-        }}
-      />
-      <input
-        ref={nativeCameraInputRef}
-        type="file"
-        accept="image/*"
-        capture="environment"
-        className="hidden"
-        onChange={(e) => {
-          const f = e.target.files?.[0];
-          if (f) {
-            setCameraOpen(false);
-            acceptImageFile(f, f.name || "camera-photo.jpg");
-          }
-          e.target.value = "";
-        }}
-      />
-
+    <div className="min-w-0 rounded-2xl border border-indigo-200/80 bg-white p-3 shadow-xs sm:p-4">
       {/* Search Form Row */}
       <form
         onSubmit={(e) => {
@@ -658,14 +589,14 @@ export function SearchBarWithVision({
           if (debounceRef.current) clearTimeout(debounceRef.current);
           executeSearch();
         }}
-        className="flex flex-wrap items-center gap-2"
+        className="flex min-w-0 flex-wrap items-center gap-2"
       >
-        <div className="relative flex min-w-[220px] flex-1 items-center">
+        <div className="relative flex min-w-0 flex-1 items-center">
           <Search className="pointer-events-none absolute left-3 h-4 w-4 text-slate-400" />
           <input
             value={searchQuery}
             onChange={(e) => setSearchQuery(e.target.value)}
-            placeholder={`Search notes in ${scopeBadge}, paste/drop a photo, or ask a question...`}
+            placeholder={`Search notes in ${scopeBadge}...`}
             className="w-full rounded-xl border border-slate-300 py-2.5 pl-9 pr-10 text-sm outline-none focus:border-indigo-500 focus:ring-2 focus:ring-indigo-100"
           />
           {searchQuery && (
@@ -684,85 +615,25 @@ export function SearchBarWithVision({
           )}
         </div>
 
-        {/* Language selector for Voice + Search + Vision */}
-        <select
-          aria-label="Voice and search language"
-          value={voiceLang}
-          onChange={(e) => setVoiceLang(e.target.value as LanguageCode)}
-          className="h-10 rounded-xl border border-slate-300 bg-slate-50 px-2 text-xs font-bold text-slate-700"
-        >
-          <option value="en">EN (en-IN)</option>
-          <option value="te">తెలుగు (te-IN)</option>
-          <option value="hi">हिन्दी (hi-IN)</option>
-        </select>
-
-        {/* Voice Mic Button (preserved Chrome/Edge Web Speech API) */}
-        <button
-          type="button"
-          onClick={voice.toggle}
-          title={voice.listening ? "Stop voice search" : "Voice search in Chrome/Edge"}
-          className={`inline-flex h-10 items-center gap-1.5 rounded-xl border px-3 text-xs font-bold transition ${
-            voice.listening
-              ? "animate-pulse border-rose-400 bg-rose-50 text-rose-700"
-              : "border-slate-300 bg-slate-50 text-slate-700 hover:bg-slate-100"
-          }`}
-        >
-          {voice.listening ? <MicOff className="h-4 w-4" /> : <Mic className="h-4 w-4 text-indigo-600" />}
-          <span className="hidden sm:inline">{voice.listening ? "Listening..." : "Voice"}</span>
-        </button>
-
-        {/* Camera Capture Button */}
-        <button
-          type="button"
-          onClick={() => setCameraOpen(true)}
-          title="Take a photo with camera to solve or find notes"
-          className="inline-flex h-10 items-center gap-1.5 rounded-xl border border-slate-300 bg-slate-50 px-3 text-xs font-bold text-slate-700 hover:bg-indigo-50 hover:text-indigo-700"
-        >
-          <Camera className="h-4 w-4 text-indigo-600" />
-          <span className="hidden md:inline">Camera</span>
-        </button>
-
-        {/* Gallery Upload Button */}
-        <button
-          type="button"
-          onClick={() => galleryInputRef.current?.click()}
-          title="Upload a photo (JPEG, PNG, WebP) from gallery"
-          className="inline-flex h-10 items-center gap-1.5 rounded-xl border border-slate-300 bg-slate-50 px-3 text-xs font-bold text-slate-700 hover:bg-indigo-50 hover:text-indigo-700"
-        >
-          <ImagePlus className="h-4 w-4 text-emerald-600" />
-          <span className="hidden md:inline">Photo</span>
-        </button>
-
         <button
           type="submit"
           disabled={searching || !searchQuery.trim()}
-          className="inline-flex h-10 items-center gap-1.5 rounded-xl bg-indigo-600 px-4 text-xs font-bold text-white hover:bg-indigo-700 disabled:opacity-50"
+          className="inline-flex h-10 shrink-0 items-center gap-1.5 rounded-xl bg-indigo-600 px-3 text-xs font-bold text-white hover:bg-indigo-700 disabled:opacity-50 sm:px-4"
         >
           <Search className="h-3.5 w-3.5" />
           {searching ? "Searching..." : "Search"}
         </button>
 
-        <a
-          href={`https://www.google.com/search?q=${encodeURIComponent(
-            searchQuery.trim() || `${activeSubject?.name || ""} ${activeTopic?.title || scopeBadge}`.trim()
-          )}`}
-          target="_blank"
-          rel="noopener noreferrer"
-          className="inline-flex h-10 items-center gap-1.5 rounded-xl border border-slate-200 bg-white px-3 text-xs font-bold text-slate-700 hover:bg-slate-50"
-        >
-          <Globe className="h-3.5 w-3.5 text-emerald-600" />
-          Google
-        </a>
-
+      </form>
+      {onOpenHomework && (
         <button
           type="button"
-          onClick={onToggleImportPanel}
-          className="inline-flex h-10 items-center gap-1.5 rounded-xl border border-indigo-200 bg-indigo-50 px-3 text-xs font-bold text-indigo-700 hover:bg-indigo-100"
+          onClick={onOpenHomework}
+          className="mt-2 inline-flex min-h-11 items-center rounded-lg border border-indigo-200 bg-indigo-50 px-3 text-xs font-bold text-indigo-800 hover:bg-indigo-100"
         >
-          <Upload className="h-3.5 w-3.5" />
-          <span className="hidden sm:inline">Import PDF</span>
+          Open Step-by-step Homework Solver
         </button>
-      </form>
+      )}
 
       {/* Scope Narrowing Row */}
       {activeSubject && (
@@ -793,95 +664,75 @@ export function SearchBarWithVision({
             </button>
           </div>
           <span className="hidden text-[10px] text-slate-400 sm:inline">
-            Tip: Press Ctrl+V to paste a question screenshot or drag &amp; drop an image here
+            Tip: Use Chat with VidyaSetu to attach photos or import a syllabus PDF
           </span>
         </div>
       )}
 
-      {/* Optional Import Syllabus PDF Panel Slot */}
-      {importPanelSlot}
-
-      {/* Pre-Submit Image Preview Strip */}
-      {pendingPreviewUrl && (
-        <div className="mt-3 flex flex-wrap items-center gap-3 rounded-xl border border-indigo-200 bg-indigo-50/50 p-3">
-          <img
-            src={pendingPreviewUrl}
-            alt="Selected question preview"
-            className="h-16 w-16 rounded-lg border border-slate-300 object-cover shadow-2xs"
-          />
-          <div className="min-w-[200px] flex-1 space-y-1.5">
-            <div className="flex items-center justify-between gap-2">
-              <span className="truncate text-xs font-bold text-slate-900">
-                {pendingFileName || "Selected photo"} ({Math.round((pendingBlob?.size || 0) / 1024)} KB compressed)
-              </span>
-              <div className="flex items-center gap-1.5">
-                <button
-                  type="button"
-                  onClick={() => galleryInputRef.current?.click()}
-                  className="inline-flex items-center gap-1 rounded-md border border-slate-300 bg-white px-2 py-0.5 text-[11px] font-semibold text-slate-700 hover:bg-slate-50"
-                >
-                  <RotateCcw className="h-3 w-3" /> Replace
-                </button>
-                <button
-                  type="button"
-                  onClick={clearPendingImage}
-                  className="inline-flex items-center gap-1 rounded-md border border-rose-200 bg-white px-2 py-0.5 text-[11px] font-semibold text-rose-600 hover:bg-rose-50"
-                >
-                  <X className="h-3 w-3" /> Remove
-                </button>
-              </div>
-            </div>
-            <div className="flex flex-wrap items-center gap-2">
-              <input
-                value={imageHint}
-                onChange={(e) => setImageHint(e.target.value)}
-                placeholder='Optional hint (e.g. "Solve Q3 only" or "Explain in Telugu")'
-                className="flex-1 rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs outline-none focus:border-indigo-500"
-              />
-              <button
-                type="button"
-                disabled={analyzingImage}
-                onClick={handleSubmitImageSearch}
-                className="inline-flex items-center gap-1.5 rounded-lg bg-indigo-600 px-3.5 py-1.5 text-xs font-bold text-white hover:bg-indigo-700 disabled:opacity-60"
-              >
-                <Sparkles className="h-3.5 w-3.5" />
-                {analyzingImage ? "Reading photo and finding matching notes..." : "Find Notes & Solve"}
-              </button>
-            </div>
-          </div>
-        </div>
-      )}
-
-      {/* Voice Listening Banner */}
-      {voice.listening && (
-        <div className="mt-2 flex items-center justify-between gap-2 rounded-lg bg-indigo-50 px-3 py-1.5 text-xs font-semibold text-indigo-800">
-          <span className="flex items-center gap-2">
-            <span className="h-2 w-2 animate-ping rounded-full bg-rose-500" />
-            Listening ({voiceLang === "te" ? "te-IN" : voiceLang === "hi" ? "hi-IN" : "en-IN"})...{" "}
-            {voice.interimText ? `"${voice.interimText}"` : "Speak your topic or question"}
-          </span>
-          <button type="button" onClick={voice.stop} className="font-bold underline">
-            Stop
-          </button>
-        </div>
-      )}
-
-      {/* Voice / Search / Image Error Banner */}
-      {(voice.error || searchError || imageError) && (
+      {/* Search / Image Error Banner */}
+      {(searchError || imageError) && (
         <div className="mt-2 flex items-center justify-between rounded-lg bg-amber-50 px-3 py-2 text-xs text-amber-900 ring-1 ring-amber-200">
-          <span>{voice.error || searchError || imageError}</span>
+          <span>{searchError || imageError}</span>
           <button
             type="button"
             onClick={() => {
-              voice.clearError();
               setSearchError(null);
               setImageError(null);
+              setMathSolutionError(null);
             }}
             className="ml-2 shrink-0 font-bold underline"
           >
             Dismiss
           </button>
         </div>
+      )}
+
+      {(solvingMath || mathSolution || mathSolutionError) && (
+        <section className="mt-3 rounded-xl border border-indigo-200 bg-indigo-50/50 p-4">
+          <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
+            <div className="flex items-center gap-2 text-xs font-extrabold text-indigo-900">
+              <Sparkles className="h-3.5 w-3.5" />
+              Worked Math Solution
+            </div>
+            {mathSolution && (
+              <SpeechControls
+                id={`syllabus-math:${searchResult?.query || searchQuery}`}
+                text={mathSolution}
+                language={speechLanguage}
+                compact
+              />
+            )}
+          </div>
+          {solvingMath && (
+            <p className="text-xs text-slate-600" role="status">
+              Identifying the given values, checking the calculations, and preparing a step-by-step solution...
+            </p>
+          )}
+          {mathSolutionError && (
+            <div className="flex flex-wrap items-center gap-2 text-xs text-rose-800" role="alert">
+              <span>{mathSolutionError}</span>
+              <button
+                type="button"
+                onClick={() => executeSearch(searchResult?.query || searchQuery)}
+                className="font-bold underline"
+              >
+                Retry
+              </button>
+            </div>
+          )}
+          {mathSolution && (
+            <>
+              <MarkdownMath text={mathSolution} className="text-sm leading-relaxed text-slate-800" />
+              <VideoExplanationButton
+                query={searchResult?.query || searchQuery}
+                subject={activeSubject?.name || "Mathematics"}
+                scope={scopeBadge}
+                sourceText={`${searchResult?.query || searchQuery}\n${mathSolution}`}
+                language={speechLanguage}
+              />
+            </>
+          )}
+        </section>
       )}
 
       {/* Image Search Loading Banner */}
@@ -956,6 +807,16 @@ export function SearchBarWithVision({
                     <h4 className="text-sm font-extrabold text-slate-900">{imageResult.answer.title}</h4>
                   </div>
                   <div className="flex items-center gap-1.5">
+                    <SpeechControls
+                      id={`vision-answer:${imageResult.detected_topic || imageResult.answer.title}`}
+                      text={[
+                        imageResult.answer.title,
+                        imageResult.answer.solution_markdown,
+                        ...imageResult.answer.key_points,
+                      ].join(". ")}
+                      language={speechLanguage}
+                      compact
+                    />
                     <button
                       type="button"
                       onClick={copyImageAnswer}
@@ -975,9 +836,25 @@ export function SearchBarWithVision({
                       <Share2 className="h-3 w-3" /> WhatsApp
                     </a>
                   </div>
+
                 </div>
 
                 <SafeMarkdownBlock text={imageResult.answer.solution_markdown} />
+                <VideoExplanationButton
+                  query={imageResult.answer.title || imageResult.detected_topic}
+                  subject={imageResult.detected_subject || activeSubject?.name || "Academic study"}
+                  scope={scopeBadge}
+                  sourceText={`${imageResult.answer.solution_markdown}\n${imageResult.answer.key_points.join("\n")}`}
+                  language={speechLanguage}
+                />
+                <NoteCardRenderer
+                  title={imageResult.answer.title}
+                  badge={`${scopeBadge} • ${imageResult.detected_subject || "Study notes"}`}
+                  sections={[
+                    { text: imageResult.answer.solution_markdown },
+                    { title: "Key takeaways", bullets: imageResult.answer.key_points },
+                  ]}
+                />
 
                 {imageResult.answer.key_points.length > 0 && (
                   <div className="rounded-lg border border-indigo-100 bg-indigo-50/50 p-3">
@@ -1016,7 +893,10 @@ export function SearchBarWithVision({
                             </span>
                           </div>
                           <div className="mt-0.5 text-xs font-bold text-slate-900">{item.title}</div>
-                          <p className="mt-0.5 line-clamp-2 text-[11px] text-slate-600">{item.preview_text}</p>
+                          <MarkdownMath
+                            text={item.preview_text}
+                            className="mt-0.5 line-clamp-2 text-[11px] text-slate-600"
+                          />
                           {item.subject_id && item.topic_id && (
                             <button
                               type="button"
@@ -1132,9 +1012,10 @@ export function SearchBarWithVision({
                         </span>
                       </div>
                       <div className="mt-1 text-xs font-extrabold text-slate-900">{item.title}</div>
-                      <p className="mt-1 line-clamp-3 text-[11px] leading-relaxed text-slate-600">
-                        {item.preview_text}
-                      </p>
+                      <MarkdownMath
+                        text={item.preview_text}
+                        className="mt-1 line-clamp-3 text-[11px] leading-relaxed text-slate-600"
+                      />
                       {item.key_points && item.key_points.length > 0 && (
                         <ul className="mt-1.5 list-disc space-y-0.5 pl-4 text-[10px] text-slate-600">
                           {item.key_points.slice(0, 3).map((kp, i) => (
@@ -1144,6 +1025,20 @@ export function SearchBarWithVision({
                           ))}
                         </ul>
                       )}
+                      <div className="mt-2">
+                        <NoteCardRenderer
+                          title={item.title}
+                          badge={`${item.subject} • ${item.unit}`}
+                          sections={[{ text: item.body_text || item.preview_text, bullets: item.key_points }]}
+                        />
+                        <VideoExplanationButton
+                          query={item.title}
+                          subject={item.subject}
+                          scope={scopeBadge}
+                          sourceText={`${item.body_text || item.preview_text}\n${(item.key_points || []).join("\n")}`}
+                          language={speechLanguage}
+                        />
+                      </div>
                     </div>
 
                     <div className="mt-2.5 flex flex-wrap items-center gap-2 border-t border-slate-100 pt-2">
@@ -1217,10 +1112,36 @@ export function SearchBarWithVision({
           {/* Grounded Web Answer + Links */}
           {(searchResult.webAnswer || (searchResult.grounding_links && searchResult.grounding_links.length > 0)) && (
             <div className="rounded-xl border border-slate-200 bg-white p-3">
-              <div className="mb-1 text-[11px] font-bold uppercase tracking-wide text-emerald-700">
-                Web / Google Grounded Answer
+              <div className="mb-1 flex flex-wrap items-center justify-between gap-2">
+                <div className="text-[11px] font-bold uppercase tracking-wide text-emerald-700">
+                  Web / Google Grounded Answer
+                </div>
+                {searchResult.webAnswer && (
+                  <SpeechControls
+                    id={`web-answer:${searchResult.query}`}
+                    text={searchResult.webAnswer}
+                    language={speechLanguage}
+                    compact
+                  />
+                )}
               </div>
               {searchResult.webAnswer && <SafeMarkdownBlock text={searchResult.webAnswer} />}
+              {searchResult.webAnswer && (
+                <div className="mt-2">
+                  <NoteCardRenderer
+                    title={searchResult.query}
+                    badge={scopeBadge}
+                    sections={[{ title: "Web grounded answer", text: searchResult.webAnswer }]}
+                  />
+                  <VideoExplanationButton
+                    query={searchResult.query}
+                    subject={activeSubject?.name || "Academic study"}
+                    scope={scopeBadge}
+                    sourceText={searchResult.webAnswer}
+                    language={speechLanguage}
+                  />
+                </div>
+              )}
               {(searchResult.grounding_links?.length || searchResult.webResults?.length || 0) > 0 && (
                 <div className="mt-2 flex flex-wrap gap-1.5">
                   {(searchResult.grounding_links || searchResult.webResults || []).map((w, idx) => (

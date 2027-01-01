@@ -67,12 +67,18 @@ export function resolveSearchScope(
       ? rawStream
       : profile?.stream || "engineering";
 
+  const requestedSchoolBoard = cleanParam(getter("schoolBoard")).toUpperCase();
+  const normalizedRawBoard = rawBoard.toUpperCase().replace(/-/g, "_");
   const schoolBoard: SchoolBoard =
-    cleanParam(getter("schoolBoard")).toUpperCase() === "AP" || rawBoard.toUpperCase() === "AP_SCERT"
-      ? "AP"
-      : cleanParam(getter("schoolBoard")).toUpperCase() === "TS" || rawBoard.toUpperCase() === "TG_SCERT"
-      ? "TS"
-      : profile?.schoolBoard || "TS";
+    requestedSchoolBoard === "CBSE" || normalizedRawBoard === "CBSE"
+      ? "CBSE"
+      : requestedSchoolBoard === "ICSE" || normalizedRawBoard === "ICSE"
+        ? "ICSE"
+        : requestedSchoolBoard === "AP" || normalizedRawBoard === "AP_SCERT"
+          ? "AP"
+          : requestedSchoolBoard === "TS" || normalizedRawBoard === "TG_SCERT"
+            ? "TS"
+            : profile?.schoolBoard || "TS";
 
   const interBoard: InterBoard =
     cleanParam(getter("interBoard")).toUpperCase() === "BIEAP" || rawBoard.toUpperCase() === "BIEAP"

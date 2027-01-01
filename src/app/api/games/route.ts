@@ -3,6 +3,7 @@ import { NextResponse } from "next/server";
 import { computeActiveStreamKey, getAuthenticatedUserId, getProfileByUserId } from "@/lib/auth";
 import { getDb } from "@/lib/db";
 import { getScopedCodingChallenges, getScopedMcqs } from "@/data/games-bank";
+import { getCurriculumScopeOptions, getCurriculumTrackOptions } from "@/data/academic-catalog";
 import type { LeaderboardEntry, SyllabusMode } from "@/lib/types";
 
 export async function GET(req: Request) {
@@ -95,6 +96,8 @@ export async function POST(req: Request) {
       total: number;
       streakBest: number;
       syllabusMode?: SyllabusMode;
+      curriculumTrackId?: string;
+      curriculumLevel?: string;
       missedTopics?: { subjectId: string; subjectName: string; topicId: string; topicTitle: string }[];
     };
 
@@ -105,7 +108,12 @@ export async function POST(req: Request) {
     const score = Math.max(0, Math.min(total, Number(body.score || 0)));
     const accuracy = Math.round((score / total) * 100);
     const xpEarned = score * 20 + (body.streakBest || 0) * 5;
-    const streamKey = computeActiveStreamKey(profile, body.syllabusMode || "academic");
+    const selectedTrack = getCurriculumTrackOptions().find((track) => track.value === body.curriculumTrackId);
+    const validLevel = selectedTrack && getCurriculumScopeOptions(selectedTrack.value)
+      .some((option) => option.value === body.curriculumLevel);
+    const streamKey = selectedTrack && validLevel
+      ? `${selectedTrack.value}:${body.curriculumLevel}`
+      : computeActiveStreamKey(profile, body.syllabusMode || "academic");
 
     const db = getDb();
     db.prepare(

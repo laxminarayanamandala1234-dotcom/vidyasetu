@@ -1,6 +1,7 @@
 "use client";
 
 import React, { useEffect, useState } from "react";
+import dynamic from "next/dynamic";
 import {
   AlertTriangle,
   Award,
@@ -17,13 +18,13 @@ import {
   Printer,
   Sparkles,
   Trash2,
-  Upload,
   Zap,
 } from "lucide-react";
 import type {
   AnswerDepth,
   CompetitiveTrack,
   InterBoard,
+  LanguageCode,
   InterGroup,
   SchoolBoard,
   StreamType,
@@ -33,10 +34,24 @@ import type {
   TopicNoteContent,
 } from "@/lib/types";
 import { formatNoteForWhatsApp } from "@/lib/whatsapp";
-import { DiagramRenderer } from "./DiagramRenderer";
+import { useSelectedSpeechLanguage } from "@/lib/speech";
 import { ProgramExplainer } from "./ProgramExplainer";
 import { SearchBarWithVision } from "./SearchBarWithVision";
+import { SpeechControls } from "./SpeechControls";
 import { WhatsAppShareButton } from "./WhatsAppShareButton";
+import { NoteCardRenderer } from "./NoteCardRenderer";
+import { VideoExplanationButton } from "@/components/VideoExplanationButton";
+import {
+  COMPETITIVE_EXAM_DEFINITIONS,
+  INTER_GROUPS,
+  SCHOOL_BOARD_OPTIONS,
+  describeProfileCurriculum,
+} from "@/data/academic-catalog";
+
+const DiagramRenderer = dynamic(
+  () => import("./DiagramRenderer").then((module) => module.DiagramRenderer),
+  { loading: () => <div className="h-32 animate-pulse rounded-xl bg-slate-100" /> }
+);
 
 interface SyllabusWorkspaceProps {
   profile: StudentProfile;
@@ -59,6 +74,7 @@ interface SyllabusWorkspaceProps {
   onRefreshSyllabus?: () => Promise<void>;
   onAskTutorAboutNote?: (note: { title: string; snippet: string; subject?: string }) => void;
   onJumpToGame: () => void;
+  onOpenHomework?: () => void;
 }
 
 const SUBJECT_TYPE_STYLES: Record<string, string> = {
@@ -84,7 +100,9 @@ export function SyllabusWorkspace({
   onRefreshSyllabus,
   onAskTutorAboutNote,
   onJumpToGame,
+  onOpenHomework,
 }: SyllabusWorkspaceProps) {
+  const [speechLanguage] = useSelectedSpeechLanguage(profile.preferredLanguage, profile.userId);
   const [answerDepth, setAnswerDepth] = useState<AnswerDepth>("5mark");
   const [notesViewMode, setNotesViewMode] = useState<"single" | "all">("single");
   const [note, setNote] = useState<TopicNoteContent | null>(null);
@@ -93,15 +111,6 @@ export function SyllabusWorkspace({
   const [loadingAllNotes, setLoadingAllNotes] = useState(false);
   const [flaggedFeedback, setFlaggedFeedback] = useState(false);
   const [showAllUnitsGrid, setShowAllUnitsGrid] = useState(true);
-
-  // Syllabus PDF / Text Import state
-  const [showImportPanel, setShowImportPanel] = useState(false);
-  const [importFile, setImportFile] = useState<File | null>(null);
-  const [importCode, setImportCode] = useState("");
-  const [importName, setImportName] = useState("");
-  const [importText, setImportText] = useState("");
-  const [importing, setImporting] = useState(false);
-  const [importMessage, setImportMessage] = useState<{ kind: "ok" | "err"; text: string } | null>(null);
 
   const activeSubject = subjects.find((s) => s.id === selectedSubjectId) || subjects[0] || null;
   const activeTopic =
@@ -223,61 +232,6 @@ export function SyllabusWorkspace({
       ? "Chapters"
       : "Units";
 
-  async function handleImportSyllabus(e: React.FormEvent) {
-    e.preventDefault();
-    if (!importFile && !importText.trim()) {
-      setImportMessage({ kind: "err", text: "Select a .pdf syllabus file or paste syllabus text first." });
-      return;
-    }
-    setImporting(true);
-    setImportMessage(null);
-    try {
-      const form = new FormData();
-      if (importFile) form.append("file", importFile);
-      if (importText.trim()) form.append("rawText", importText.trim());
-      if (importCode.trim()) form.append("subjectCode", importCode.trim());
-      if (importName.trim()) form.append("subjectName", importName.trim());
-      form.append("mode", syllabusMode);
-
-      const res = await fetch("/api/syllabus/import", {
-        method: "POST",
-        body: form,
-      });
-      const data = (await res.json()) as {
-        ok?: boolean;
-        error?: string;
-        subjectsImported?: number;
-        unitsImported?: number;
-        notesGenerated?: number;
-        usedToUnicodeCMap?: boolean;
-        subjects?: SyllabusSubject[];
-      };
-      if (!res.ok) {
-        setImportMessage({ kind: "err", text: data.error || "Failed to import syllabus." });
-        return;
-      }
-
-      setImportMessage({
-        kind: "ok",
-        text: `Imported ${data.subjectsImported} subject(s), ${data.unitsImported} unit(s), and generated ${data.notesGenerated} complete note sets${data.usedToUnicodeCMap ? " (ToUnicode CMap decoded)" : ""}!`,
-      });
-      setImportFile(null);
-      setImportText("");
-      setImportCode("");
-      setImportName("");
-
-      if (onRefreshSyllabus) await onRefreshSyllabus();
-      if (data.subjects?.[0]) {
-        onSelectSubject(data.subjects[0].id);
-        if (data.subjects[0].topics[0]) onSelectTopic(data.subjects[0].topics[0].id);
-      }
-    } catch {
-      setImportMessage({ kind: "err", text: "Network error while importing syllabus PDF." });
-    } finally {
-      setImporting(false);
-    }
-  }
-
   async function handleDeleteCustomSubject(subjectId: string) {
     const res = await fetch(`/api/syllabus/import?subjectId=${encodeURIComponent(subjectId)}`, {
       method: "DELETE",
@@ -289,16 +243,7 @@ export function SyllabusWorkspace({
     }
   }
 
-  const scopeBadge =
-    syllabusMode === "competitive"
-      ? `Competitive Syllabus • ${
-          profile.competitiveTrack === "none" ? "All Entrance Exams" : profile.competitiveTrack.toUpperCase()
-        }`
-      : profile.stream === "school"
-      ? `${profile.schoolBoard === "AP" ? "AP SCERT" : "TS / TG SCERT"} • Class ${profile.schoolClass}th`
-      : profile.stream === "inter"
-      ? `${profile.interBoard} • Inter Year ${profile.interYear} (${profile.interGroup})`
-      : `${profile.engRegulation} • Year ${profile.engYear} Sem ${profile.engSemester} (${profile.engBranch})`;
+  const scopeBadge = describeProfileCurriculum(profile, syllabusMode);
 
   const activeStreamChoice = syllabusMode === "competitive" ? "competitive" : profile.stream;
 
@@ -314,7 +259,7 @@ export function SyllabusWorkspace({
   }
 
   return (
-    <div className="space-y-4">
+    <div className="min-w-0 space-y-4">
       {/* Top Mode & Strict Scope Switcher Bar */}
       <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-slate-200 bg-white p-3.5 shadow-xs">
         <div className="flex flex-wrap items-center gap-2">
@@ -353,8 +298,8 @@ export function SyllabusWorkspace({
           >
             <option value="school">School (Classes 5–10)</option>
             <option value="inter">Intermediate (1st &amp; 2nd Year)</option>
-            <option value="engineering">Engineering B.Tech (JNTUH R25)</option>
-            <option value="competitive">Competitive (JEE / EAMCET / NEET / GATE)</option>
+            <option value="engineering">Engineering B.Tech</option>
+            <option value="competitive">Competitive Exams</option>
           </select>
         </div>
 
@@ -415,7 +360,7 @@ export function SyllabusWorkspace({
                   onChange={(e) => onUpdateScope({ interGroup: e.target.value as InterGroup })}
                   className="rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 font-semibold text-slate-800"
                 >
-                  {(["MPC", "BiPC", "MEC", "CEC", "HEC", "ACE"] as InterGroup[]).map((g) => (
+                  {INTER_GROUPS.map((g) => (
                     <option key={g} value={g}>
                       {g}
                     </option>
@@ -429,11 +374,18 @@ export function SyllabusWorkspace({
                 <select
                   aria-label="Select School Board"
                   value={profile.schoolBoard || "TS"}
-                  onChange={(e) => onUpdateScope({ schoolBoard: e.target.value as SchoolBoard })}
+                  onChange={(e) => {
+                    const schoolBoard = e.target.value as SchoolBoard;
+                    void onUpdateScope({
+                      schoolBoard,
+                      ...((schoolBoard === "CBSE" || schoolBoard === "ICSE") && profile.schoolClass === "5"
+                        ? { schoolClass: "6" }
+                        : {}),
+                    });
+                  }}
                   className="rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 font-bold text-indigo-700"
                 >
-                  <option value="TS">TS Board (TG SCERT)</option>
-                  <option value="AP">AP Board (AP SCERT)</option>
+                  {SCHOOL_BOARD_OPTIONS.map((board) => <option key={board.value} value={board.value}>{board.label}</option>)}
                 </select>
                 <select
                   aria-label="Select School Class"
@@ -441,7 +393,7 @@ export function SyllabusWorkspace({
                   onChange={(e) => onUpdateScope({ schoolClass: e.target.value })}
                   className="rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 font-semibold text-slate-800"
                 >
-                  {["5", "6", "7", "8", "9", "10"].map((c) => (
+                  {(profile.schoolBoard === "CBSE" || profile.schoolBoard === "ICSE" ? ["6", "7", "8", "9", "10"] : ["5", "6", "7", "8", "9", "10"]).map((c) => (
                     <option key={c} value={c}>
                       Class {c}th
                     </option>
@@ -460,114 +412,33 @@ export function SyllabusWorkspace({
               className="rounded-lg border border-amber-300 bg-amber-50 px-3 py-1.5 font-bold text-amber-900"
             >
               <option value="none">All Competitive Tracks</option>
-              <option value="jee">JEE Main &amp; Advanced</option>
-              <option value="eamcet">TS / AP EAMCET (EAPCET)</option>
-              <option value="neet">NEET UG</option>
-              <option value="gate">GATE CS &amp; Placements</option>
+              {COMPETITIVE_EXAM_DEFINITIONS.map((exam) => <option key={exam.track} value={exam.track}>{exam.label}</option>)}
             </select>
           </div>
         )}
       </div>
 
-      {/* Prominent In-Page 3-Tier Search + Voice + Camera/Gallery Vision Search Bar */}
-      <SearchBarWithVision
-        profile={profile}
-        syllabusMode={syllabusMode}
-        scopeBadge={scopeBadge}
-        activeSubject={activeSubject}
-        activeTopic={activeTopic}
-        onSelectLocalTopic={(subjectId, topicId) => {
-          onSelectSubject(subjectId);
-          onSelectTopic(topicId);
-          setNotesViewMode("single");
-        }}
-        onAskTutorAboutNote={onAskTutorAboutNote}
-        onToggleImportPanel={() => {
-          setShowImportPanel((v) => !v);
-          setImportMessage(null);
-        }}
-        importPanelSlot={
-          showImportPanel ? (
-            <form
-              onSubmit={handleImportSyllabus}
-              className="mt-3 space-y-3 rounded-xl border border-indigo-200 bg-indigo-50/40 p-4"
-            >
-              <div className="flex flex-wrap items-center justify-between gap-2">
-                <div>
-                  <div className="text-xs font-extrabold text-indigo-950">
-                    Import Syllabus PDF or Text → Auto-Generate Units, Notes, 2/5/10M Qs &amp; Links
-                  </div>
-                  <div className="text-[11px] text-slate-600">
-                    Saved strictly under your account &amp; active scope (<strong>{scopeBadge}</strong>). Supports custom-encoded PDFs (ToUnicode CMap).
-                  </div>
-                </div>
-                <button
-                  type="button"
-                  onClick={() => setShowImportPanel(false)}
-                  className="text-xs font-semibold text-slate-500 hover:text-slate-800"
-                >
-                  Close
-                </button>
-              </div>
+      {/* Prominent syllabus search */}
+      <div id="search-panel" className="scroll-mt-24">
+        <SearchBarWithVision
+          profile={profile}
+          syllabusMode={syllabusMode}
+          scopeBadge={scopeBadge}
+          activeSubject={activeSubject}
+          activeTopic={activeTopic}
+          onSelectLocalTopic={(subjectId, topicId) => {
+            onSelectSubject(subjectId);
+            onSelectTopic(topicId);
+            setNotesViewMode("single");
+          }}
+          onAskTutorAboutNote={onAskTutorAboutNote}
+          onOpenHomework={onOpenHomework}
+        />
+      </div>
 
-              <div className="grid gap-2 sm:grid-cols-3">
-                <input
-                  type="file"
-                  accept=".pdf,.txt"
-                  onChange={(e) => setImportFile(e.target.files?.[0] || null)}
-                  className="rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs"
-                />
-                <input
-                  value={importCode}
-                  onChange={(e) => setImportCode(e.target.value)}
-                  placeholder="Subject code (optional, e.g. CS501PC)"
-                  className="rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs"
-                />
-                <input
-                  value={importName}
-                  onChange={(e) => setImportName(e.target.value)}
-                  placeholder="Subject name (optional)"
-                  className="rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs"
-                />
-              </div>
-
-              <textarea
-                rows={3}
-                value={importText}
-                onChange={(e) => setImportText(e.target.value)}
-                placeholder="Optional: Paste syllabus text here (e.g. UNIT - I: Introduction, Framing, CRC ... UNIT - II: Routing ...)"
-                className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs outline-none focus:border-indigo-500"
-              />
-
-              <div className="flex flex-wrap items-center justify-between gap-2">
-                <button
-                  type="submit"
-                  disabled={importing}
-                  className="inline-flex items-center gap-1.5 rounded-lg bg-indigo-600 px-4 py-2 text-xs font-bold text-white hover:bg-indigo-700 disabled:opacity-60"
-                >
-                  <Upload className="h-3.5 w-3.5" />
-                  {importing ? "Parsing PDF & Generating Notes..." : "Parse & Save Syllabus + Notes"}
-                </button>
-                {importMessage && (
-                  <span
-                    className={`rounded-lg px-3 py-1.5 text-xs font-semibold ${
-                      importMessage.kind === "ok"
-                        ? "bg-emerald-50 text-emerald-800 ring-1 ring-emerald-200"
-                        : "bg-rose-50 text-rose-800 ring-1 ring-rose-200"
-                    }`}
-                  >
-                    {importMessage.text}
-                  </span>
-                )}
-              </div>
-            </form>
-          ) : null
-        }
-      />
-
-      <div className="grid gap-6 lg:grid-cols-12">
+      <div className="grid min-w-0 gap-6 lg:grid-cols-12">
         {/* Left Scoped Syllabus Sidebar */}
-        <aside className="space-y-4 lg:col-span-4">
+        <aside className="min-w-0 space-y-4 lg:col-span-4">
           <div className="rounded-2xl border border-slate-200 bg-white p-4 shadow-xs">
             <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
               <span className="inline-flex items-center gap-1.5 rounded-full bg-indigo-50 px-2.5 py-1 text-xs font-bold text-indigo-700 ring-1 ring-indigo-200">
@@ -838,6 +709,8 @@ export function SyllabusWorkspace({
                       key={unitNote.topicId}
                       note={unitNote}
                       subtopics={matchedTopic?.subtopics || []}
+                      preferredLanguage={speechLanguage}
+                      scopeLabel={scopeBadge}
                       answerDepth={answerDepth}
                       onChangeAnswerDepth={setAnswerDepth}
                       onDownload={downloadRevisionSheet}
@@ -858,6 +731,8 @@ export function SyllabusWorkspace({
             <NoteDetailsBody
               note={note}
               subtopics={activeTopic?.subtopics || []}
+              preferredLanguage={speechLanguage}
+              scopeLabel={scopeBadge}
               answerDepth={answerDepth}
               onChangeAnswerDepth={setAnswerDepth}
               onDownload={downloadRevisionSheet}
@@ -872,9 +747,29 @@ export function SyllabusWorkspace({
   );
 }
 
+function noteSpeechText(note: TopicNoteContent, answerDepth: AnswerDepth): string {
+  const sections =
+    answerDepth === "5mark"
+      ? [
+          note.concise5Mark.definition,
+          ...note.concise5Mark.keyPoints,
+          `Formula or syntax: ${note.concise5Mark.formulaOrSyntax}`,
+          `Exam tip: ${note.concise5Mark.examTip}`,
+        ]
+      : [
+          note.detailed10Mark.introduction,
+          ...note.detailed10Mark.sections.flatMap((section) => [section.heading, ...section.points]),
+          `Worked example: ${note.detailed10Mark.workedExample}`,
+          `Common mistakes: ${note.detailed10Mark.commonMistakes.join(". ")}`,
+        ];
+  return [note.topicTitle, `High-yield summary: ${note.highYieldSummary}`, ...sections].join(". ");
+}
+
 function NoteDetailsBody({
   note,
   subtopics,
+  preferredLanguage,
+  scopeLabel,
   answerDepth,
   onChangeAnswerDepth,
   onDownload,
@@ -885,6 +780,8 @@ function NoteDetailsBody({
 }: {
   note: TopicNoteContent;
   subtopics: string[];
+  preferredLanguage: LanguageCode;
+  scopeLabel: string;
   answerDepth: AnswerDepth;
   onChangeAnswerDepth: (d: AnswerDepth) => void;
   onDownload: () => void;
@@ -905,28 +802,36 @@ function NoteDetailsBody({
             <h2 className="mt-1 text-xl font-extrabold text-slate-900 sm:text-2xl">{note.topicTitle}</h2>
           </div>
 
-          {!compactActions && (
-            <div className="inline-flex rounded-xl bg-slate-100 p-1">
-              <button
-                type="button"
-                onClick={() => onChangeAnswerDepth("5mark")}
-                className={`rounded-lg px-3 py-1.5 text-xs font-bold transition ${
-                  answerDepth === "5mark" ? "bg-white text-indigo-700 shadow-xs" : "text-slate-600"
-                }`}
-              >
-                5-Mark Concise
-              </button>
-              <button
-                type="button"
-                onClick={() => onChangeAnswerDepth("10mark")}
-                className={`rounded-lg px-3 py-1.5 text-xs font-bold transition ${
-                  answerDepth === "10mark" ? "bg-white text-indigo-700 shadow-xs" : "text-slate-600"
-                }`}
-              >
-                10-Mark Detailed
-              </button>
-            </div>
-          )}
+          <div className="flex flex-wrap items-center gap-2">
+            <SpeechControls
+              id={`notes:${note.topicId}:${answerDepth}`}
+              text={noteSpeechText(note, answerDepth)}
+              language={preferredLanguage}
+              compact
+            />
+            {!compactActions && (
+              <div className="inline-flex rounded-xl bg-slate-100 p-1">
+                <button
+                  type="button"
+                  onClick={() => onChangeAnswerDepth("5mark")}
+                  className={`rounded-lg px-3 py-1.5 text-xs font-bold transition ${
+                    answerDepth === "5mark" ? "bg-white text-indigo-700 shadow-xs" : "text-slate-600"
+                  }`}
+                >
+                  5-Mark Concise
+                </button>
+                <button
+                  type="button"
+                  onClick={() => onChangeAnswerDepth("10mark")}
+                  className={`rounded-lg px-3 py-1.5 text-xs font-bold transition ${
+                    answerDepth === "10mark" ? "bg-white text-indigo-700 shadow-xs" : "text-slate-600"
+                  }`}
+                >
+                  10-Mark Detailed
+                </button>
+              </div>
+            )}
+          </div>
         </div>
 
         {subtopics.length > 0 && (
@@ -946,6 +851,29 @@ function NoteDetailsBody({
         <p className="mt-3 rounded-xl border border-indigo-100 bg-indigo-50/60 p-3 text-sm leading-relaxed text-slate-800">
           <strong className="text-indigo-900">High-Yield Summary:</strong> {note.highYieldSummary}
         </p>
+        <div className="mt-3">
+          <NoteCardRenderer
+            title={note.topicTitle}
+            badge={`${note.subjectName} • ${note.unitLabel}`}
+            sections={[
+              { title: "High-yield summary", text: note.highYieldSummary },
+              {
+                title: answerDepth === "5mark" ? "5-mark key points" : "Detailed notes",
+                text: answerDepth === "10mark" ? note.detailed10Mark.introduction : note.concise5Mark.definition,
+                bullets: answerDepth === "5mark"
+                  ? [...note.concise5Mark.keyPoints, `Formula / syntax: ${note.concise5Mark.formulaOrSyntax}`, `Exam tip: ${note.concise5Mark.examTip}`]
+                  : note.detailed10Mark.sections.flatMap((section) => [`${section.heading}:`, ...section.points]),
+              },
+            ]}
+          />
+          <VideoExplanationButton
+            query={note.topicTitle}
+            subject={note.subjectName}
+            scope={scopeLabel}
+            sourceText={`${note.highYieldSummary}\n${note.concise5Mark.definition}\n${note.concise5Mark.keyPoints.join("\n")}\n${note.detailed10Mark.sections.flatMap((section) => [section.heading, ...section.points]).join("\n")}`}
+            language={preferredLanguage}
+          />
+        </div>
 
         {!compactActions && (
           <div className="mt-4 flex flex-wrap items-center gap-2">
@@ -1080,7 +1008,7 @@ function NoteDetailsBody({
       <DiagramRenderer diagram={note.diagram} />
 
       {/* Step-by-Step Program & Trace */}
-      {note.program && <ProgramExplainer note={note} />}
+      {note.program && <ProgramExplainer note={note} preferredLanguage={preferredLanguage} />}
 
       {/* Targeted 2-Mark, 5-Mark & 10-Mark Exam Questions */}
       {note.examQuestions && (
@@ -1104,6 +1032,7 @@ function NoteDetailsBody({
                   Q{i + 1}. {qa.question}
                 </summary>
                 <p className="mt-2 whitespace-pre-wrap leading-relaxed text-slate-700">{qa.answer}</p>
+                <VideoExplanationButton query={qa.question} subject={note.subjectName} scope={scopeLabel} sourceText={`${qa.question}\n${qa.answer}`} language={preferredLanguage} label="Watch explanation" />
               </details>
             ))}
           </div>
@@ -1118,6 +1047,7 @@ function NoteDetailsBody({
                   Q{i + 1}. {qa.question}
                 </summary>
                 <p className="mt-2 whitespace-pre-wrap leading-relaxed text-slate-700">{qa.answer}</p>
+                <VideoExplanationButton query={qa.question} subject={note.subjectName} scope={scopeLabel} sourceText={`${qa.question}\n${qa.answer}`} language={preferredLanguage} label="Watch explanation" />
               </details>
             ))}
           </div>
@@ -1132,6 +1062,7 @@ function NoteDetailsBody({
                   Q{i + 1}. {qa.question}
                 </summary>
                 <p className="mt-2 whitespace-pre-wrap leading-relaxed text-slate-700">{qa.answer}</p>
+                <VideoExplanationButton query={qa.question} subject={note.subjectName} scope={scopeLabel} sourceText={`${qa.question}\n${qa.answer}`} language={preferredLanguage} label="Watch explanation" />
               </details>
             ))}
           </div>
@@ -1148,19 +1079,23 @@ function NoteDetailsBody({
             </div>
             <div className="space-y-2">
               {note.resources.youtubeLinks.map((yt, i) => (
-                <a
+                <div
                   key={i}
-                  href={yt.url}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  className="flex items-center justify-between gap-2 rounded-xl border border-slate-200 bg-slate-50 px-3 py-2 text-xs font-semibold text-slate-800 transition hover:border-rose-300 hover:bg-rose-50/50"
+                  className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-slate-200 bg-slate-50 px-3 py-2 text-xs font-semibold text-slate-800"
                 >
                   <div>
                     <div>{yt.title}</div>
                     {yt.channel && <div className="text-[10px] font-medium text-slate-500">{yt.channel}</div>}
                   </div>
-                  <ExternalLink className="h-3.5 w-3.5 shrink-0 text-rose-600" />
-                </a>
+                  <VideoExplanationButton
+                    query={yt.title}
+                    subject={note.subjectName}
+                    scope={scopeLabel}
+                    sourceText={`${note.topicTitle}\n${note.highYieldSummary}\n${note.concise5Mark.keyPoints.join("\n")}`}
+                    language={preferredLanguage}
+                    label="Play here"
+                  />
+                </div>
               ))}
             </div>
           </div>

@@ -60,6 +60,19 @@ export interface ExplainProgramPayload {
   step_by_step: { part: string; explanation: string }[];
   time_complexity: string;
   key_points: string[];
+  quiz_questions?: {
+    question: string;
+    options: string[];
+    correct_index: number;
+    explanation: string;
+  }[];
+  code_puzzles?: {
+    prompt: string;
+    code_with_blank: string;
+    answer: string;
+    hint: string;
+    explanation: string;
+  }[];
 }
 
 interface CacheEntry {
@@ -148,6 +161,9 @@ function buildPrompt(params: {
   programmingLanguage: CodingLanguageId;
   explanationLanguage: ExplanationLanguage;
   codeOverride?: string;
+  errorOverride?: string;
+  includeQuiz?: boolean;
+  runOutput?: string;
 }): string {
   const ext = LANGUAGE_EXTENSIONS[params.programmingLanguage];
   const langLabel =
@@ -155,7 +171,20 @@ function buildPrompt(params: {
     params.programmingLanguage;
   const explanationGuide = EXPLANATION_LANGUAGE_INSTRUCTIONS[params.explanationLanguage];
 
-  const modeInstructions = params.codeOverride
+  const modeInstructions = params.errorOverride
+    ? [
+        "MODE: DEBUG EXISTING CODE.",
+        "Explain the exact compiler/runtime error and give a precise, actionable fix for the provided code.",
+        "In summary, state the root cause. In step_by_step, identify the exact line or location and show the smallest correction.",
+        "Do not rewrite the full program. Put the exact original source unchanged in the code field.",
+        `Observed Error:\n${params.errorOverride}`,
+        "",
+        "Provided Code:",
+        "```",
+        params.codeOverride || "",
+        "```",
+      ]
+    : params.codeOverride
     ? [
         "MODE: EXPLAIN EXISTING CODE.",
         "Explain the EXACT code provided below without altering, removing, or rewriting it.",
@@ -174,6 +203,16 @@ function buildPrompt(params: {
           ? "For Java, use `public class Main` and filename `Main.java`."
           : `Use a descriptive snake_case filename ending with "${ext}".`,
       ];
+
+  const quizInstructions = params.includeQuiz
+    ? [
+          "",
+          "Generate exactly 3 multiple-choice questions and exactly 2 code puzzles specifically about the exact provided code and its observed output.",
+          "Each MCQ must have 4 options, a zero-based correct_index, and a brief explanation.",
+          "Each code puzzle must remove one meaningful token from a real source line using the literal placeholder _____; include the exact token as answer, plus a hint and explanation.",
+          `Observed program output:\n${params.runOutput || "(no standard output)"}`,
+      ]
+    : [];
 
   return [
     "You are VidyaSetu Coding Tutor helping Indian students understand programs clearly.",
@@ -194,8 +233,15 @@ function buildPrompt(params: {
     '    { "part": "line range or snippet label (e.g. Lines 1-4)", "explanation": "clear step explanation strictly in Explanation Language" }',
     "  ],",
     '  "time_complexity": "e.g. O(n) or N/A",',
-    '  "key_points": ["3-4 short takeaway bullets strictly in Explanation Language"]',
+    `  "key_points": ["3-4 short takeaway bullets strictly in Explanation Language"]${params.includeQuiz ? "," : ""}`,
+    ...(params.includeQuiz
+      ? [
+          '  "quiz_questions": [{ "question": "...", "options": ["...", "...", "...", "..."], "correct_index": 0, "explanation": "..." }],',
+          '  "code_puzzles": [{ "prompt": "...", "code_with_blank": "... _____ ...", "answer": "...", "hint": "...", "explanation": "..." }]',
+        ]
+      : []),
     "}",
+    ...quizInstructions,
     "",
     "Rules:",
     "- Write summary, step_by_step[].explanation, and key_points STRICTLY in the requested Explanation Language.",
@@ -254,7 +300,8 @@ function normalizePayload(
   raw: Partial<ExplainProgramPayload> | null,
   programmingLanguage: CodingLanguageId,
   query: string,
-  codeOverride?: string
+  codeOverride?: string,
+  includeQuiz = false
 ): ExplainProgramPayload | null {
   if (!raw || typeof raw !== "object") return null;
   const code = codeOverride ? codeOverride : typeof raw.code === "string" ? raw.code : "";
@@ -289,6 +336,51 @@ function normalizePayload(
         .map((k) => k.trim().slice(0, 260))
     : [];
 
+  const quizQuestions = includeQuiz && Array.isArray(raw.quiz_questions)
+    ? raw.quiz_questions
+        .filter(
+          (question) =>
+            question &&
+            typeof question.question === "string" &&
+            Array.isArray(question.options) &&
+            question.options.length >= 2 &&
+            question.options.every((option) => typeof option === "string" && option.trim().length > 0) &&
+            Number.isInteger(question.correct_index) &&
+            question.correct_index >= 0 &&
+            question.correct_index < question.options.length
+        )
+        .slice(0, 5)
+        .map((question) => ({
+          question: question.question.trim().slice(0, 400),
+          options: question.options
+            .filter((option): option is string => typeof option === "string" && option.trim().length > 0)
+            .slice(0, 6)
+            .map((option) => option.trim().slice(0, 240)),
+          correct_index: question.correct_index,
+          explanation: typeof question.explanation === "string" ? question.explanation.trim().slice(0, 600) : "",
+        }))
+    : [];
+
+  const codePuzzles = includeQuiz && Array.isArray(raw.code_puzzles)
+    ? raw.code_puzzles
+        .filter(
+          (puzzle) =>
+            puzzle &&
+            typeof puzzle.prompt === "string" &&
+            typeof puzzle.code_with_blank === "string" &&
+            typeof puzzle.answer === "string" &&
+            puzzle.answer.trim().length > 0
+        )
+        .slice(0, 4)
+        .map((puzzle) => ({
+          prompt: puzzle.prompt.trim().slice(0, 300),
+          code_with_blank: puzzle.code_with_blank.slice(0, 1200),
+          answer: puzzle.answer.trim().slice(0, 120),
+          hint: typeof puzzle.hint === "string" ? puzzle.hint.trim().slice(0, 300) : "",
+          explanation: typeof puzzle.explanation === "string" ? puzzle.explanation.trim().slice(0, 600) : "",
+        }))
+    : [];
+
   return {
     title,
     filename,
@@ -302,6 +394,7 @@ function normalizePayload(
         ? raw.time_complexity.trim().slice(0, 60)
         : "N/A",
     key_points: keyPoints,
+    ...(includeQuiz ? { quiz_questions: quizQuestions, code_puzzles: codePuzzles } : {}),
   };
 }
 
@@ -311,6 +404,9 @@ export async function POST(req: Request) {
     programmingLanguage?: unknown;
     explanationLanguage?: unknown;
     codeOverride?: unknown;
+    errorOverride?: unknown;
+    includeQuiz?: unknown;
+    runOutput?: unknown;
   };
   try {
     body = (await req.json()) as typeof body;
@@ -320,6 +416,9 @@ export async function POST(req: Request) {
 
   const query = typeof body.query === "string" ? body.query.trim() : "";
   const codeOverride = typeof body.codeOverride === "string" ? body.codeOverride : undefined;
+  const errorOverride = typeof body.errorOverride === "string" ? body.errorOverride.trim() : undefined;
+  const includeQuiz = body.includeQuiz === true;
+  const runOutput = typeof body.runOutput === "string" ? body.runOutput.slice(0, 4000) : "";
   const hasCodeOverride = Boolean(codeOverride && codeOverride.trim().length > 0);
 
   if (!query && !hasCodeOverride) {
@@ -339,6 +438,9 @@ export async function POST(req: Request) {
       { status: "error", message: "Code snippet exceeds the 32 KB limit." },
       { status: 413 }
     );
+  }
+  if (errorOverride && errorOverride.length > 4000) {
+    return NextResponse.json({ status: "error", message: "Error details exceed the 4 KB limit." }, { status: 413 });
   }
 
   const rawProgLang =
@@ -375,7 +477,7 @@ export async function POST(req: Request) {
     .update(
       `${programmingLanguage}\0${explanationLanguage}\0${query.toLowerCase()}\0${
         hasCodeOverride ? codeOverride : ""
-      }`
+      }\0${errorOverride || ""}\0${includeQuiz ? "quiz" : ""}\0${runOutput}`
     )
     .digest("hex");
   const cacheKey = `explainprog:v1:${cacheDigest}`;
@@ -423,6 +525,9 @@ export async function POST(req: Request) {
     programmingLanguage,
     explanationLanguage,
     codeOverride: hasCodeOverride ? codeOverride : undefined,
+    errorOverride,
+    includeQuiz,
+    runOutput,
   });
 
   let lastErr = "";
@@ -437,7 +542,8 @@ export async function POST(req: Request) {
         parsed,
         programmingLanguage,
         query,
-        hasCodeOverride ? codeOverride : undefined
+        hasCodeOverride ? codeOverride : undefined,
+        includeQuiz
       );
       if (normalized) {
         const entryValue = { program: normalized, provider: cfg.provider, model: cfg.model };

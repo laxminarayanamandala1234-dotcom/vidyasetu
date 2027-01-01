@@ -48,7 +48,9 @@ export function normalizeScopeBoard(params: {
   }
   if (params.mode === "competitive") return "COMPETITIVE";
   if (params.stream === "school") {
-    return params.schoolBoard === "AP" ? "AP_SCERT" : "TG_SCERT";
+    if (params.schoolBoard === "AP") return "AP_SCERT";
+    if (params.schoolBoard === "CBSE" || params.schoolBoard === "ICSE") return params.schoolBoard;
+    return "TG_SCERT";
   }
   if (params.stream === "inter") {
     return params.interBoard === "BIEAP" ? "BIEAP" : "TGBIE";

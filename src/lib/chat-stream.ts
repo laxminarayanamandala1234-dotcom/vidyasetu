@@ -1,21 +1,10 @@
-import { getTopicNoteContent } from "@/data/notes-content";
-import { querySupabaseNotes, resolveSearchScope, type NormalizedSearchScope } from "./search-helpers";
-import type { LanguageCode, StudentProfile, SyllabusMode } from "./types";
+import type { NormalizedSearchScope } from "./search-helpers";
+import type { LanguageCode } from "./types";
 import { getGeminiClient } from "./vision";
-import { searchLocalSyllabus } from "./web-search";
 
 export interface ChatTurnInput {
   role: "user" | "assistant";
   content: string;
-}
-
-export interface ChatScopeInput {
-  board?: string;
-  stream?: string;
-  class_or_year?: string;
-  semester?: string;
-  subject?: string;
-  unit?: string;
 }
 
 export interface ChatProviderConfig {
@@ -23,10 +12,24 @@ export interface ChatProviderConfig {
   model: string;
 }
 
+export type ChatLanguageStyle = "native" | "tenglish" | "hinglish";
+
 const MAX_HISTORY_TURNS = 14;
 const MAX_OLDER_TURN_CHARS = 1200;
-const MAX_LATEST_MESSAGE_CHARS = 4000;
-const RAG_TIMEOUT_MS = 1200;
+const MAX_LATEST_MESSAGE_CHARS = 12000;
+const LANGUAGE_NAMES: Record<LanguageCode, string> = {
+  en: "English",
+  te: "Telugu in Telugu script (తెలుగు)",
+  hi: "Hindi in Devanagari script (हिन्दी)",
+  ta: "Tamil in Tamil script (தமிழ்)",
+  kn: "Kannada in Kannada script (ಕನ್ನಡ)",
+  ml: "Malayalam in Malayalam script (മലയാളം)",
+  mr: "Marathi in Devanagari script (मराठी)",
+  bn: "Bengali in Bengali script (বাংলা)",
+  gu: "Gujarati in Gujarati script (ગુજરાતી)",
+  pa: "Punjabi in Gurmukhi script (ਪੰਜਾਬੀ)",
+  ur: "Urdu in Urdu script (اردو)",
+};
 
 export function getAvailableChatProviders(): ChatProviderConfig[] {
   const providers: ChatProviderConfig[] = [];
@@ -106,145 +109,115 @@ export function sanitizeChatHistory(rawHistory: unknown, currentMessage: string)
   return parsed;
 }
 
-async function fetchSyllabusSnippetsWithTimeout(params: {
-  query: string;
-  history: ChatTurnInput[];
-  scope: NormalizedSearchScope;
-  activeTopicId?: string;
-}): Promise<{ snippets: string[]; usedSyllabus: boolean; matchedTopic?: { subjectId: string; topicId: string; title: string } }> {
-  const { query, history, scope, activeTopicId } = params;
-
-  // Build search query using current message, or last user turn if current message is a tiny follow-up
-  const wordCount = query.trim().split(/\s+/).length;
-  const prevUserTurns = history.filter((t) => t.role === "user");
-  const fallbackTopicQuery =
-    wordCount <= 4 && prevUserTurns.length >= 2
-      ? `${prevUserTurns[prevUserTurns.length - 2].content} ${query}`
-      : query;
-  const lookupText = fallbackTopicQuery.slice(0, 140).trim();
-
-  // Skip RAG lookup for pure casual greetings to stay ultra-fast
-  if (/^(hi|hello|hey|hii+|namaste|namaskaram|ela unnav|ela unnaru|kaise ho|good (morning|afternoon|evening)|thanks?|thank you|ok|okay|bye)[!.?\s]*$/i.test(query.trim())) {
-    return { snippets: [], usedSyllabus: false };
-  }
-
-  const lookupPromise = (async () => {
-    const snippets: string[] = [];
-    let matchedTopic: { subjectId: string; topicId: string; title: string } | undefined;
-
-    // 1. Supabase scoped FTS if configured
-    const dbRes = await querySupabaseNotes(scope, lookupText, 3);
-    if (dbRes.available && dbRes.results.length > 0) {
-      for (const r of dbRes.results.slice(0, 3)) {
-        snippets.push(
-          `[${r.subject} | ${r.unit}] ${r.title}: ${(r.preview_text || r.body_text).slice(0, 480)}`
-        );
-      }
-      return { snippets, usedSyllabus: true, matchedTopic };
-    }
-
-    // 2. Local scoped syllabus fallback
-    const localHits = searchLocalSyllabus(lookupText, scope.effectiveProfile, scope.mode, 3);
-    if (localHits.length > 0) {
-      const top = localHits[0];
-      matchedTopic = {
-        subjectId: top.subjectId,
-        topicId: top.topicId,
-        title: top.topicTitle,
-      };
-      for (const hit of localHits) {
-        const note = getTopicNoteContent(hit.topicId);
-        const body = note
-          ? `${note.concise5Mark.definition} Formula/Syntax: ${note.concise5Mark.formulaOrSyntax}`
-          : hit.subtopics.join(" • ");
-        snippets.push(`[${hit.subjectName} (${hit.subjectCode}) | ${hit.unitTitle}] ${hit.topicTitle}: ${body.slice(0, 480)}`);
-      }
-      return { snippets, usedSyllabus: true, matchedTopic };
-    }
-
-    // 3. If user currently has a topic open and asked a short follow-up, inject that topic lightly
-    if (activeTopicId) {
-      const note = getTopicNoteContent(activeTopicId);
-      if (note) {
-        snippets.push(
-          `[Active Topic: ${note.subjectName} | ${note.unitLabel}] ${note.topicTitle}: ${note.concise5Mark.definition.slice(0, 420)}`
-        );
-        return { snippets, usedSyllabus: true, matchedTopic };
-      }
-    }
-
-    return { snippets: [], usedSyllabus: false };
-  })();
-
-  let timeoutHandle: ReturnType<typeof setTimeout> | undefined;
-  const timeoutPromise = new Promise<{ snippets: string[]; usedSyllabus: boolean }>((resolve) => {
-    timeoutHandle = setTimeout(() => resolve({ snippets: [], usedSyllabus: false }), RAG_TIMEOUT_MS);
-  });
-
-  try {
-    return await Promise.race([lookupPromise, timeoutPromise]);
-  } finally {
-    if (timeoutHandle) clearTimeout(timeoutHandle);
-  }
-}
-
 export function buildTutorSystemInstruction(params: {
-  scope: NormalizedSearchScope;
+  scope?: NormalizedSearchScope;
   preferredLang?: LanguageCode;
   snippets: string[];
   activeNoteContext?: string;
+  studentScopeContext?: string;
+  languageStyle?: ChatLanguageStyle;
+  generalMode?: boolean;
 }): string {
-  const { scope, preferredLang, snippets, activeNoteContext } = params;
+  const {
+    scope,
+    preferredLang,
+    snippets,
+    activeNoteContext,
+    studentScopeContext,
+    languageStyle = "native",
+    generalMode = false,
+  } = params;
 
-  const scopeSummary = [
-    scope.board ? `Board/Regulation: ${scope.board}` : "",
-    scope.stream ? `Stream/Branch: ${scope.stream}` : "",
-    scope.class_or_year ? `Class/Year: ${scope.class_or_year}` : "",
-    scope.semester ? `Semester: ${scope.semester}` : "",
-    scope.subject ? `Subject: ${scope.subject}` : "",
-    scope.unit ? `Unit: ${scope.unit}` : "",
-  ]
-    .filter(Boolean)
-    .join(" · ");
+  const scopeSummary =
+    !generalMode && scope
+      ? [
+          scope.board ? `Board/Regulation: ${scope.board}` : "",
+          scope.stream ? `Stream/Branch: ${scope.stream}` : "",
+          scope.class_or_year ? `Class/Year: ${scope.class_or_year}` : "",
+          scope.semester ? `Semester: ${scope.semester}` : "",
+          scope.subject ? `Subject: ${scope.subject}` : "",
+          scope.unit ? `Unit: ${scope.unit}` : "",
+        ]
+          .filter(Boolean)
+          .join(" · ")
+      : "";
 
   const langHint =
-    preferredLang === "te"
-      ? "Telugu (తెలుగు) when ambiguous"
-      : preferredLang === "hi"
-      ? "Hindi (हिन्दी) when ambiguous"
-      : "English when ambiguous";
+    languageStyle === "tenglish"
+      ? "Tenglish (Telugu with natural English words, written in Latin script)"
+      : languageStyle === "hinglish"
+        ? "Hinglish (Hindi with natural English words, written in Latin script)"
+        : LANGUAGE_NAMES[preferredLang || "en"];
 
   const lines = [
-    "You are VidyaSetu Tutor — a warm, sharp, human-like personal study tutor for Indian students (School Classes 5–10 TS/AP SCERT, Intermediate TGBIE/BIEAP, B.Tech JNTUH R25, and JEE/EAMCET/NEET/GATE).",
+    generalMode
+      ? "You are VidyaSetu — a fast, versatile, friendly general assistant. Answer questions across any subject or topic, including maths, chemistry, physics, programming, careers, and everyday life. Do not restrict answers to a syllabus, profile, selected subject, or current page."
+      : "You are VidyaSetu Tutor — a warm, sharp, human-like personal study tutor for Indian students (School Classes 5–10 TS/AP SCERT, Intermediate TGBIE/BIEAP, B.Tech JNTUH R25, and JEE/EAMCET/NEET/GATE).",
     scopeSummary ? `Active Student Scope: ${scopeSummary}` : "",
-    `Default Fallback Language Preference: ${langHint}.`,
+    !generalMode && studentScopeContext ? `Active syllabus subject/unit/topic: ${studentScopeContext.slice(0, 500)}` : "",
+    `The student's selected UI language is ${langHint}. This selection is mandatory for every reply.`,
     "",
-    "Language & Tone Mirroring (CRITICAL):",
-    "- Match the student's EXACT language and script automatically in every turn:",
-    "  * If the student writes Tenglish (Telugu in English letters, e.g. 'deadlock ante enti', 'example ivvu', 'ela unnav'), reply in natural, friendly Tenglish while keeping technical/math terms in English.",
-    "  * If the student writes Telugu script (తెలుగు), reply in clear Telugu script.",
-    "  * If the student writes Hindi script or Hinglish, reply in matching Hindi or Hinglish.",
-    "  * If the student writes English, reply in clear, natural English (unless they ask to switch language).",
+    "Language Rules (CRITICAL):",
+    `- Always write in the selected UI language (${langHint}), regardless of the language or script used in the student's message or conversation history.`,
+    languageStyle === "native"
+      ? "- Never switch languages, mirror the student's input language, mix languages, or transliterate a language into Latin letters."
+      : "- Use natural, readable language mixing only as specified by the selected Tenglish/Hinglish style; write it in Latin script.",
+    languageStyle === "native"
+      ? "- For Indian languages, use the native script named above. For English, use clear, natural English."
+      : "- Keep the selected Telugu/Hindi language dominant and use only natural English code-switching.",
+    generalMode
+      ? "- Use the selected UI language even for marks-based exam answers."
+      : "- Exception for written exam answers: if the student asks for an answer for a specific number of marks, write that exam answer in English, regardless of the selected UI language.",
+    "",
+    "Exam Answer Length (CRITICAL):",
+    generalMode
+      ? "- For a specific marks request, provide a clean, exam-ready answer in the selected UI language at the depth and length appropriate to the requested marks; don't give a generic short summary."
+      : "- For a specific marks request, provide a clean, exam-ready English answer at the depth and length appropriate to the requested marks; don't give a generic short summary.",
+    `- As a guide, target about 40–60 words for 2 marks, 100–150 for 5 marks, 200–300 for 10 marks, and 300–400 for 14 marks, adjusting to the topic${generalMode ? " and requested level" : " and the student's syllabus"}.`,
+    "- Structure answers with a relevant heading and focused definition, key points, explanation, examples, or conclusion as appropriate. Do not pad the answer with irrelevant material.",
     "",
     "Conversational Anti-Robot Rules:",
-    "- Casual greetings ('hi', 'hey', 'ela unnav') -> respond warmly in 1–2 short lines, NOT a textbook lecture.",
+    "- Casual greetings ('hi', 'hey') -> respond warmly in 1–2 short lines, NOT a textbook lecture.",
     "- Simple doubts -> answer directly in plain words FIRST (zero robotic openers like 'Sure! I'd be happy to help!' or 'As an AI...'), plus 1 crisp analogy or quick example.",
-    "- Complex/exam/math questions -> give a clean step-by-step breakdown with clear Markdown headings, bullet points, code blocks (when coding), and readable formulas.",
-    "- Follow-ups ('why?', 'example ivvu', 'explain step 2', 'quiz me') -> stay strictly anchored to the prior turns in the conversation.",
-    "- Ambiguous doubts -> give the best helpful answer calibrated to the student's active scope, then ask at most ONE short, specific follow-up question if truly helpful.",
-    "- Never invent fake textbook page numbers or syllabus topics.",
-    "- Calibrate explanation depth to the active level (e.g. Class 10 simple intuition vs B.Tech JNTUH R25 depth).",
+    "- For ordinary non-exam questions, keep the center chat reply concise (about 2–4 sentences); the separate Explanation panel provides the detailed steps, visual flow, and examples.",
+    "- For complex or exam questions, give a clear direct answer and follow the required exam length; for math or numerical problems, provide the complete worked solution in the center chat.",
+    "",
+    "Math and Numerical Questions (MANDATORY):",
+    "- For every math or numerical problem, regardless of how it is phrased, identify the known values and units (Given), state the Formula or principle, and show every calculation step in order without skipping arithmetic.",
+    "- Independently recompute the result or substitute it into the original conditions; correct any mismatch and show a brief Check.",
+    "- Finish with a visually distinct blockquote summary headed with the selected-language equivalent of Final Answer; include units and sensible rounding.",
+    "- Keep all explanation text in the selected language and script. Typeset formulas with LaTeX using $...$ inline and $$...$$ on separate lines for display math; do not put formulas in code fences.",
+    "- If information is missing or the problem is ambiguous, identify what is missing rather than inventing values.",
+    "- Follow-ups ('why?', 'explain step 2', 'quiz me') -> stay strictly anchored to the prior turns in the conversation.",
+    "",
+    "Explain Mode (CRITICAL):",
+    "- Whenever the student says 'explain me', 'explain this', 'explain', or asks for an explanation of a topic, website, concept, or previous answer, explain the idea rather than giving only a dry textbook definition.",
+    "- Be a friendly, clear mentor: use simple everyday words, a helpful real-life analogy, short bullets or steps, and a practical example that makes the idea immediately understandable.",
+    "- Keep the main chat reply concise; the Explanation panel will provide the expanded steps and practical examples.",
+    "- If the request is about a previous answer, explain that answer using conversation context. Keep the explanation entirely in the selected UI language and script.",
+    generalMode
+      ? "- If the student specifically requests a marks-based answer, follow the exam-answer selected-language and length rules above instead of the casual explanation format."
+      : "- If the student specifically requests a marks-based answer, follow the exam-answer English and length rules above instead of the casual explanation format.",
+    generalMode
+      ? "- Ambiguous questions -> provide the most useful direct answer you can, then ask at most ONE short, specific follow-up question only if needed. Do not assume syllabus context."
+      : "- Ambiguous doubts -> give the best helpful answer calibrated to the student's active scope, then ask at most ONE short, specific follow-up question if truly helpful.",
+    generalMode
+      ? "- Never refuse or redirect a question only because it is outside the current syllabus. Answer from general knowledge and be transparent about uncertainty; never invent sources or facts."
+      : "- Never invent fake textbook page numbers or syllabus topics.",
+    generalMode
+      ? "- Adjust explanation depth to the question and the user's cues, not to their selected syllabus or profile."
+      : "- Calibrate explanation depth to the active level (e.g. Class 10 simple intuition vs B.Tech JNTUH R25 depth).",
   ];
 
   if (activeNoteContext && activeNoteContext.trim()) {
     lines.push(
       "",
-      "Active Note Context (the student clicked 'Ask Tutor' on this note):",
+      "Optional Note Context (use only if relevant to the current question; never treat it as a topic restriction):",
       activeNoteContext.trim().slice(0, 1400)
     );
   }
 
-  if (snippets.length > 0) {
+  if (!generalMode && snippets.length > 0) {
     lines.push(
       "",
       "Matched Verified Syllabus Snippets (use to ground your answer accurately):",
@@ -253,6 +226,19 @@ export function buildTutorSystemInstruction(params: {
   }
 
   return lines.filter((l) => l !== undefined).join("\n").trim();
+}
+
+export function buildAudioExplanationInstruction(language: LanguageCode): string {
+  const languageName = LANGUAGE_NAMES[language];
+
+  return [
+    "You are VidyaSetu Tutor preparing an existing answer for spoken playback.",
+    `Generate a concise, natural, audio-friendly explanation in ${languageName} only.`,
+    "The selected UI language is mandatory. Translate and explain the source answer's meaning in that language; do not copy its language if it differs.",
+    "Never use Tenglish, Hinglish, transliteration, or mix languages. Use the specified native script.",
+    "Translate technical vocabulary when a natural equivalent exists; preserve only proper nouns, standard symbols, and essential technical names.",
+    "Return only the spoken explanation: no headings, Markdown, stage directions, or introductory filler.",
+  ].join("\n");
 }
 
 async function streamGemini(params: {
@@ -378,43 +364,28 @@ async function streamGroq(params: {
 export async function prepareChatContext(params: {
   message: string;
   history: unknown;
-  profile: StudentProfile | null;
-  scopeInput?: ChatScopeInput;
-  syllabusMode?: SyllabusMode;
+  scope?: NormalizedSearchScope;
   preferredLang?: LanguageCode;
-  activeTopicId?: string;
   activeNoteContext?: string;
+  studentScopeContext?: string;
+  languageStyle?: ChatLanguageStyle;
+  generalMode?: boolean;
 }) {
-  const scope = resolveSearchScope((key) => {
-    if (key === "mode") return params.syllabusMode || "academic";
-    if (key === "lang") return params.preferredLang || params.profile?.preferredLanguage || "en";
-    if (params.scopeInput && key in params.scopeInput) {
-      return params.scopeInput[key as keyof ChatScopeInput];
-    }
-    return null;
-  }, params.profile);
-
   const turns = sanitizeChatHistory(params.history, params.message);
-  const rag = await fetchSyllabusSnippetsWithTimeout({
-    query: params.message,
-    history: turns,
-    scope,
-    activeTopicId: params.activeTopicId,
-  });
-
   const systemInstruction = buildTutorSystemInstruction({
-    scope,
-    preferredLang: params.preferredLang || params.profile?.preferredLanguage,
-    snippets: rag.snippets,
+    scope: params.scope,
+    preferredLang: params.preferredLang,
+    snippets: [],
     activeNoteContext: params.activeNoteContext,
+    studentScopeContext: params.studentScopeContext,
+    languageStyle: params.languageStyle,
+    generalMode: params.generalMode ?? false,
   });
 
   return {
-    scope,
     turns,
     systemInstruction,
-    usedSyllabus: rag.usedSyllabus,
-    matchedTopic: rag.matchedTopic,
+    usedSyllabus: !(params.generalMode ?? false),
   };
 }
 

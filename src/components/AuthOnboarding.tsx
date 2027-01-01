@@ -13,6 +13,13 @@ import {
   Sparkles,
 } from "lucide-react";
 import type { CompetitiveTrack, InterBoard, InterGroup, LanguageCode, SchoolBoard, StreamType, StudentProfile } from "@/lib/types";
+import {
+  BTECH_BRANCHES,
+  COMPETITIVE_EXAM_DEFINITIONS,
+  ENGINEERING_REGULATION_OPTIONS,
+  INTER_GROUPS,
+  SCHOOL_BOARD_OPTIONS,
+} from "@/data/academic-catalog";
 
 interface AuthOnboardingProps {
   existingProfile: StudentProfile | null;
@@ -26,7 +33,8 @@ export function AuthOnboarding({ existingProfile, onComplete }: AuthOnboardingPr
   const [secondaryContact, setSecondaryContact] = useState("");
   const [otpSent, setOtpSent] = useState(false);
   const [otpCode, setOtpCode] = useState("");
-  const [demoOtp, setDemoOtp] = useState<string | null>(null);
+  const [devOtp, setDevOtp] = useState<string | null>(null);
+  const [isLocalDev, setIsLocalDev] = useState(false);
   const [resendTimer, setResendTimer] = useState(0);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -55,6 +63,19 @@ export function AuthOnboarding({ existingProfile, onComplete }: AuthOnboardingPr
   const [dailyStudyHours, setDailyStudyHours] = useState(existingProfile?.dailyStudyHours || 4);
 
   useEffect(() => {
+    setIsLocalDev(
+      process.env.NODE_ENV === "development" &&
+        ["localhost", "127.0.0.1", "::1", "[::1]"].includes(window.location.hostname)
+    );
+  }, []);
+
+  useEffect(() => {
+    if ((schoolBoard === "CBSE" || schoolBoard === "ICSE") && schoolClass === "5") {
+      setSchoolClass("6");
+    }
+  }, [schoolBoard, schoolClass]);
+
+  useEffect(() => {
     if (resendTimer <= 0) return;
     const t = setTimeout(() => setResendTimer((v) => v - 1), 1000);
     return () => clearTimeout(t);
@@ -63,31 +84,52 @@ export function AuthOnboarding({ existingProfile, onComplete }: AuthOnboardingPr
   async function handleRequestOtp(e: React.FormEvent) {
     e.preventDefault();
     setError(null);
+    setDevOtp(null);
     setLoading(true);
     try {
-      const res = await fetch("/api/auth/request-otp", {
+      const res = await fetch(channel === "mobile" ? "/api/auth/send-phone-otp" : "/api/auth/send-otp", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ channel, identifier, purpose: "auth" }),
+        body: JSON.stringify(
+          channel === "mobile"
+            ? { phone: identifier }
+            : { channel, identifier, purpose: "auth" }
+        ),
       });
       const data = (await res.json()) as {
         ok?: boolean;
         error?: string;
-        demoOtpPreview?: string;
         resendCooldownSeconds?: number;
+        devOtp?: string;
       };
       if (!res.ok) {
         setError(data.error || "Failed to send OTP.");
         return;
       }
       setOtpSent(true);
-      setDemoOtp(data.demoOtpPreview || null);
-      if (data.demoOtpPreview) {
-        setOtpCode(data.demoOtpPreview);
-      }
+      setOtpCode("");
+      setDevOtp(data.devOtp || null);
       setResendTimer(data.resendCooldownSeconds || 30);
     } catch {
       setError("Network error requesting OTP.");
+    } finally {
+      setLoading(false);
+    }
+  }
+
+  async function handleContinueAsGuest() {
+    setError(null);
+    setLoading(true);
+    try {
+      const res = await fetch("/api/auth/dev-guest", { method: "POST" });
+      const data = (await res.json()) as { profile?: StudentProfile; error?: string };
+      if (!res.ok || !data.profile) {
+        setError(data.error || "Could not start a guest session.");
+        return;
+      }
+      onComplete(data.profile);
+    } catch {
+      setError("Could not start a guest session.");
     } finally {
       setLoading(false);
     }
@@ -98,10 +140,14 @@ export function AuthOnboarding({ existingProfile, onComplete }: AuthOnboardingPr
     setError(null);
     setLoading(true);
     try {
-      const res = await fetch("/api/auth/verify-otp", {
+      const res = await fetch(channel === "mobile" ? "/api/auth/verify-phone-otp" : "/api/auth/verify-otp", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ channel, identifier, otp: otpCode, secondaryContact }),
+        body: JSON.stringify(
+          channel === "mobile"
+            ? { phone: identifier, otp: otpCode }
+            : { channel, identifier, otp: otpCode, secondaryContact }
+        ),
       });
       const data = (await res.json()) as {
         ok?: boolean;
@@ -228,26 +274,34 @@ export function AuthOnboarding({ existingProfile, onComplete }: AuthOnboardingPr
                   onClick={() => {
                     setChannel("email");
                     setOtpSent(false);
+                    setIdentifier("");
+                    setOtpCode("");
+                    setDevOtp(null);
+                    setResendTimer(0);
                     setError(null);
                   }}
                   className={`flex items-center justify-center gap-2 rounded-lg py-2 text-xs font-semibold transition ${
                     channel === "email" ? "bg-white text-indigo-700 shadow-xs" : "text-slate-600"
                   }`}
                 >
-                  <Mail className="h-4 w-4" /> Email Address
+                  <Mail className="h-4 w-4" /> Email OTP
                 </button>
                 <button
                   type="button"
                   onClick={() => {
                     setChannel("mobile");
                     setOtpSent(false);
+                    setIdentifier("");
+                    setOtpCode("");
+                    setDevOtp(null);
+                    setResendTimer(0);
                     setError(null);
                   }}
                   className={`flex items-center justify-center gap-2 rounded-lg py-2 text-xs font-semibold transition ${
                     channel === "mobile" ? "bg-white text-indigo-700 shadow-xs" : "text-slate-600"
                   }`}
                 >
-                  <Phone className="h-4 w-4" /> Mobile Number
+                  <Phone className="h-4 w-4" /> Phone OTP
                 </button>
               </div>
 
@@ -261,30 +315,53 @@ export function AuthOnboarding({ existingProfile, onComplete }: AuthOnboardingPr
                 <form onSubmit={handleRequestOtp} className="space-y-4">
                   <div>
                     <label className="mb-1 block text-xs font-semibold text-slate-700">
-                      {channel === "email" ? "Student Email Address" : "10-Digit Mobile Number"}
+                      {channel === "email" ? "Student Email Address" : "10-Digit Indian Mobile Number"}
                     </label>
-                    <input
-                      type={channel === "email" ? "email" : "tel"}
-                      required
-                      value={identifier}
-                      onChange={(e) => setIdentifier(e.target.value)}
-                      placeholder={channel === "email" ? "e.g. sriya.reddy@gmail.com" : "e.g. 9876543210"}
-                      className="w-full rounded-xl border border-slate-300 px-3.5 py-2.5 text-sm outline-none focus:border-indigo-500 focus:ring-2 focus:ring-indigo-100"
-                    />
+                    {channel === "mobile" ? (
+                      <div className="flex">
+                        <span className="inline-flex items-center rounded-l-xl border border-r-0 border-slate-300 bg-slate-50 px-3 text-sm font-semibold text-slate-600">
+                          +91
+                        </span>
+                        <input
+                          type="tel"
+                          inputMode="numeric"
+                          autoComplete="tel-national"
+                          required
+                          pattern="[6-9][0-9]{9}"
+                          maxLength={10}
+                          value={identifier}
+                          onChange={(e) => setIdentifier(e.target.value.replace(/\D/g, "").slice(0, 10))}
+                          placeholder="9876543210"
+                          title="Enter a valid 10-digit Indian mobile number"
+                          className="w-full rounded-r-xl border border-slate-300 px-3.5 py-2.5 text-sm outline-none focus:border-indigo-500 focus:ring-2 focus:ring-indigo-100"
+                        />
+                      </div>
+                    ) : (
+                      <input
+                        type="email"
+                        required
+                        value={identifier}
+                        onChange={(e) => setIdentifier(e.target.value)}
+                        placeholder="e.g. sriya.reddy@gmail.com"
+                        className="w-full rounded-xl border border-slate-300 px-3.5 py-2.5 text-sm outline-none focus:border-indigo-500 focus:ring-2 focus:ring-indigo-100"
+                      />
+                    )}
                   </div>
 
-                  <div>
-                    <label className="mb-1 block text-xs font-medium text-slate-600">
-                      Optional {channel === "email" ? "Mobile Number" : "Email Address"} (linked to profile)
-                    </label>
-                    <input
-                      type={channel === "email" ? "tel" : "email"}
-                      value={secondaryContact}
-                      onChange={(e) => setSecondaryContact(e.target.value)}
-                      placeholder={channel === "email" ? "9876543210" : "student@example.com"}
-                      className="w-full rounded-xl border border-slate-200 px-3.5 py-2 text-sm outline-none focus:border-indigo-500"
-                    />
-                  </div>
+                  {channel === "email" && (
+                    <div>
+                      <label className="mb-1 block text-xs font-medium text-slate-600">
+                        Optional Mobile Number (linked to profile)
+                      </label>
+                      <input
+                        type="tel"
+                        value={secondaryContact}
+                        onChange={(e) => setSecondaryContact(e.target.value)}
+                        placeholder="9876543210"
+                        className="w-full rounded-xl border border-slate-200 px-3.5 py-2 text-sm outline-none focus:border-indigo-500"
+                      />
+                    </div>
+                  )}
 
                   <button
                     type="submit"
@@ -298,23 +375,27 @@ export function AuthOnboarding({ existingProfile, onComplete }: AuthOnboardingPr
               ) : (
                 <form onSubmit={handleVerifyOtp} className="space-y-4">
                   <div className="rounded-xl border border-emerald-200 bg-emerald-50 p-3 text-xs text-emerald-900">
-                    OTP sent to <strong>{identifier}</strong>.
-                    {demoOtp && (
-                      <div className="mt-1 font-mono font-bold text-emerald-700">
-                        Instant Test OTP: {demoOtp}
-                      </div>
-                    )}
+                    {devOtp ? "Dev OTP ready for" : "OTP sent to"}{" "}
+                    <strong>{channel === "mobile" ? `+91${identifier}` : identifier}</strong>.
                   </div>
+                  {devOtp && (
+                    <div className="rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-xs text-amber-900">
+                      Dev Mode OTP: <strong className="font-mono tracking-wider">{devOtp}</strong>
+                    </div>
+                  )}
 
                   <div>
                     <label className="mb-1 block text-xs font-semibold text-slate-700">Enter 6-Digit OTP</label>
                     <input
                       type="text"
+                      inputMode="numeric"
+                      autoComplete="one-time-code"
+                      pattern="[0-9]{6}"
                       maxLength={6}
                       required
                       value={otpCode}
                       onChange={(e) => setOtpCode(e.target.value.replace(/\D/g, ""))}
-                      placeholder="6-digit OTP"
+                      placeholder="••••••"
                       className="w-full rounded-xl border border-slate-300 px-3.5 py-2.5 text-center font-mono text-lg tracking-widest outline-none focus:border-indigo-500 focus:ring-2 focus:ring-indigo-100"
                     />
                   </div>
@@ -346,6 +427,16 @@ export function AuthOnboarding({ existingProfile, onComplete }: AuthOnboardingPr
                     {loading ? "Verifying..." : "Verify OTP & Continue"}
                   </button>
                 </form>
+              )}
+              {isLocalDev && (
+                <button
+                  type="button"
+                  onClick={handleContinueAsGuest}
+                  disabled={loading}
+                  className="mt-4 w-full rounded-xl border border-slate-200 bg-slate-50 px-4 py-2.5 text-sm font-semibold text-slate-700 transition hover:border-indigo-200 hover:bg-indigo-50 hover:text-indigo-700 disabled:opacity-60"
+                >
+                  {loading ? "Opening guest session..." : "Continue as Guest / Skip Login (Dev)"}
+                </button>
               )}
             </div>
           ) : (
@@ -440,11 +531,16 @@ export function AuthOnboarding({ existingProfile, onComplete }: AuthOnboardingPr
                     <label className="mb-1 block text-xs font-semibold text-slate-700">State Board</label>
                     <select
                       value={schoolBoard}
-                      onChange={(e) => setSchoolBoard(e.target.value as SchoolBoard)}
+                      onChange={(e) => {
+                        const nextBoard = e.target.value as SchoolBoard;
+                        setSchoolBoard(nextBoard);
+                        if ((nextBoard === "CBSE" || nextBoard === "ICSE") && schoolClass === "5") setSchoolClass("6");
+                      }}
                       className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm font-semibold text-indigo-700"
                     >
-                      <option value="TS">Telangana (TS / TG SCERT)</option>
-                      <option value="AP">Andhra Pradesh (AP / AP SCERT)</option>
+                      {SCHOOL_BOARD_OPTIONS.map((board) => (
+                        <option key={board.value} value={board.value}>{board.label}</option>
+                      ))}
                     </select>
                   </div>
                   <div>
@@ -456,7 +552,7 @@ export function AuthOnboarding({ existingProfile, onComplete }: AuthOnboardingPr
                       onChange={(e) => setSchoolClass(e.target.value)}
                       className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm"
                     >
-                      {["5", "6", "7", "8", "9", "10"].map((c) => (
+                      {(schoolBoard === "CBSE" || schoolBoard === "ICSE" ? ["6", "7", "8", "9", "10"] : ["5", "6", "7", "8", "9", "10"]).map((c) => (
                         <option key={c} value={c}>
                           Class {c}th
                         </option>
@@ -497,12 +593,7 @@ export function AuthOnboarding({ existingProfile, onComplete }: AuthOnboardingPr
                       onChange={(e) => setInterGroup(e.target.value as InterGroup)}
                       className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-2 text-sm"
                     >
-                      <option value="MPC">MPC (Maths, Physics, Chem)</option>
-                      <option value="BiPC">BiPC (Botany, Zoology, Phy, Chem)</option>
-                      <option value="MEC">MEC (Maths, Econ, Commerce)</option>
-                      <option value="CEC">CEC (Civics, Econ, Commerce)</option>
-                      <option value="HEC">HEC (History, Econ, Civics)</option>
-                      <option value="ACE">ACE (Accountancy, Commerce, Econ)</option>
+                      {INTER_GROUPS.map((group) => <option key={group} value={group}>{group}</option>)}
                     </select>
                   </div>
                 </div>
@@ -517,7 +608,9 @@ export function AuthOnboarding({ existingProfile, onComplete }: AuthOnboardingPr
                       onChange={(e) => setEngRegulation(e.target.value)}
                       className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-2 text-sm font-semibold text-indigo-700"
                     >
-                      <option value="JNTUH-R25">JNTUH R25</option>
+                      {ENGINEERING_REGULATION_OPTIONS.map((regulation) => (
+                        <option key={regulation.value} value={regulation.value}>{regulation.label}</option>
+                      ))}
                     </select>
                   </div>
                   <div>
@@ -551,9 +644,7 @@ export function AuthOnboarding({ existingProfile, onComplete }: AuthOnboardingPr
                       onChange={(e) => setEngBranch(e.target.value)}
                       className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-2 text-sm"
                     >
-                      <option value="CSE">CSE / AI&ML</option>
-                      <option value="IT">IT</option>
-                      <option value="ECE">ECE</option>
+                      {BTECH_BRANCHES.map((branch) => <option key={branch} value={branch}>{branch}</option>)}
                     </select>
                   </div>
                 </div>
@@ -568,10 +659,9 @@ export function AuthOnboarding({ existingProfile, onComplete }: AuthOnboardingPr
                     className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-2 text-sm"
                   >
                     <option value="none">Primary Stream Only</option>
-                    <option value="jee">JEE Main / Advanced</option>
-                    <option value="eamcet">TS / AP EAMCET (EAPCET)</option>
-                    <option value="neet">NEET UG</option>
-                    <option value="gate">GATE / Placements</option>
+                    {COMPETITIVE_EXAM_DEFINITIONS.map((exam) => (
+                      <option key={exam.track} value={exam.track}>{exam.label}</option>
+                    ))}
                   </select>
                 </div>
                 <div>

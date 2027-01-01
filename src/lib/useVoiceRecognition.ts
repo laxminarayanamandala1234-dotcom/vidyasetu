@@ -36,10 +36,18 @@ interface SpeechRecognitionInstance {
   abort: () => void;
 }
 
-const BCP47_BY_LANG: Record<LanguageCode, string> = {
+export const BCP47_BY_LANG: Record<LanguageCode, string> = {
   en: "en-IN",
   te: "te-IN",
   hi: "hi-IN",
+  ta: "ta-IN",
+  kn: "kn-IN",
+  ml: "ml-IN",
+  mr: "mr-IN",
+  bn: "bn-IN",
+  gu: "gu-IN",
+  pa: "pa-IN",
+  ur: "ur-IN",
 };
 
 export function useVoiceRecognition(options: {

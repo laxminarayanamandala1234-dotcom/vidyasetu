@@ -1,10 +1,43 @@
 export type StreamType = "school" | "inter" | "engineering";
-export type SchoolBoard = "TS" | "AP";
+export type SchoolBoard = "TS" | "AP" | "CBSE" | "ICSE";
 export type InterBoard = "TGBIE" | "BIEAP";
 export type InterGroup = "MPC" | "BiPC" | "MEC" | "CEC" | "HEC" | "ACE";
-export type CompetitiveTrack = "none" | "jee" | "eamcet" | "neet" | "gate";
+export type CompetitiveTrack =
+  | "none"
+  | "jee"
+  | "jee-advanced"
+  | "eamcet"
+  | "tg-eapcet"
+  | "ap-eapcet"
+  | "neet"
+  | "bitsat"
+  | "cuet-ug"
+  | "polycet"
+  | "ecet"
+  | "icet"
+  | "gate"
+  | "upsc-csat"
+  | "ssc-cgl-chsl"
+  | "rrb-ntpc-group-d"
+  | "tgpsc"
+  | "appsc"
+  | "ibps-sbi"
+  | "cat"
+  | "clat"
+  | "nda";
 export type SyllabusMode = "academic" | "competitive";
-export type LanguageCode = "en" | "te" | "hi";
+export type LanguageCode =
+  | "en"
+  | "te"
+  | "hi"
+  | "ta"
+  | "kn"
+  | "ml"
+  | "mr"
+  | "bn"
+  | "gu"
+  | "pa"
+  | "ur";
 export type AnswerDepth = "5mark" | "10mark";
 
 export interface StudentProfile {
@@ -12,6 +45,10 @@ export interface StudentProfile {
   fullName: string;
   email: string;
   mobile: string;
+  rollNumber: string;
+  institutionName: string;
+  courseBranch: string;
+  bio: string;
   stream: StreamType;
   schoolBoard: SchoolBoard; // "TS" | "AP"
   schoolClass: string; // "5" .. "10"

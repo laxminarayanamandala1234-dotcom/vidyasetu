@@ -2,7 +2,7 @@
 
 import React, { useEffect, useRef, useState } from "react";
 import { CheckCircle2, Cloud, Laptop, X } from "lucide-react";
-import { CODING_LANGUAGES, ensureExtension, type CodingLanguageId } from "@/lib/coding";
+import { CODING_LANGUAGES, ensureExtension, getLanguageMeta, type CodingLanguageId } from "@/lib/coding";
 
 interface FilenameModalProps {
   open: boolean;
@@ -21,21 +21,21 @@ export function FilenameModal({
   onClose,
   onConfirm,
 }: FilenameModalProps) {
-  const [name, setName] = useState(initialName);
+  const [name, setName] = useState(initialName || getLanguageMeta(language).filename);
   const [lang, setLang] = useState<CodingLanguageId>(language);
   const inputRef = useRef<HTMLInputElement | null>(null);
 
   useEffect(() => {
     if (open) {
-      setName(initialName);
+      setName(mode === "new" ? getLanguageMeta(language).filename : initialName);
       setLang(language);
       setTimeout(() => inputRef.current?.focus(), 20);
     }
-  }, [open, initialName, language]);
+  }, [open, mode, initialName, language]);
 
   if (!open) return null;
 
-  const preview = ensureExtension(name, lang);
+  const preview = name.trim() ? ensureExtension(name, lang) : getLanguageMeta(lang).filename;
 
   return (
     <div
@@ -64,7 +64,16 @@ export function FilenameModal({
               <span className="font-semibold text-slate-300">Language</span>
               <select
                 value={lang}
-                onChange={(e) => setLang(e.target.value as CodingLanguageId)}
+                onChange={(e) => {
+                  const nextLanguage = e.target.value as CodingLanguageId;
+                  const previousDefault = getLanguageMeta(lang).filename;
+                  setLang(nextLanguage);
+                  setName((currentName) =>
+                    !currentName || currentName === previousDefault
+                      ? getLanguageMeta(nextLanguage).filename
+                      : currentName
+                  );
+                }}
                 className="w-full rounded-lg border border-slate-700 bg-slate-950 px-2.5 py-2 text-white"
               >
                 {CODING_LANGUAGES.map((l) => (
@@ -167,7 +176,7 @@ export function InfoModal({ type, runnerNotice, onClose }: InfoModalProps) {
               <strong>2. Provide input (<code>stdin</code>):</strong> For interactive programs using <code>scanf</code>, <code>cin</code>, <code>input()</code>, or <code>Scanner</code>, open the <strong>Input (stdin)</strong> tab in the bottom terminal before clicking <strong>Run</strong>.
             </p>
             <p>
-              <strong>3. Instant browser vs sandboxed server:</strong> HTML/CSS/JS, JavaScript, XML, and JSON execute instantaneously in your browser. The other 12 languages execute securely via <code>POST /api/code/run</code> when <code>CODE_RUNNER_URL</code> is configured in <code>.env.local</code>.
+              <strong>3. Browser and server runners:</strong> HTML/CSS/JS renders in a live preview; XML and JSON validate in the browser. Server languages use local runtimes when installed (for example, Node.js, GCC/G++, Java, and Python), otherwise they try the configured runner or Judge0 CE/Wandbox. Missing tools are reported with the required compiler and file extension.
             </p>
             <p>
               <strong>4. Explain errors:</strong> Click <strong>Explain with AI Tutor</strong> to get step-by-step fixes in English, Telugu/Tenglish, or Hindi.

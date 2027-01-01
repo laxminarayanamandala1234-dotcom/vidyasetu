@@ -21,7 +21,7 @@ export default async function SharedSnapshotPage({
   const kind = String(row.kind);
 
   return (
-    <main className="mx-auto min-h-screen max-w-3xl px-4 py-10">
+    <main className="mx-auto min-h-dvh max-w-3xl px-4 py-10">
       <div className="rounded-2xl border border-slate-200 bg-white p-6 shadow-md">
         <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-200 pb-4">
           <div>

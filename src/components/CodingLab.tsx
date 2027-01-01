@@ -49,11 +49,9 @@ import {
   formatXml,
   minifyJson,
   minifyXml,
-  runJavaScriptInWorker,
   validateAndParseJson,
   validateAndParseXml,
   type ConsoleEntry,
-  type JsWorkerHandle,
   type SafeTreeNode,
 } from "@/lib/coding/browser-runners";
 import {
@@ -71,14 +69,14 @@ import { XmlJsonTree } from "@/components/XmlJsonTree";
 const MonacoEditor = dynamic(() => import("@monaco-editor/react"), {
   ssr: false,
   loading: () => (
-    <div className="flex h-full min-h-[420px] w-full flex-col bg-[#1e1e1e] p-3">
+    <div className="flex h-full min-h-[280px] w-full flex-col bg-[#1e1e1e] p-3 sm:min-h-[360px]">
       <div className="mb-2 text-[11px] font-medium text-slate-400">
         Loading code editor...
       </div>
       <textarea
         readOnly
         aria-label="Code editor loading placeholder"
-        className="h-full min-h-[380px] w-full flex-1 resize-none border-0 bg-transparent font-mono text-xs text-slate-500 outline-none"
+        className="h-full min-h-[260px] w-full flex-1 resize-none border-0 bg-transparent font-mono text-sm text-slate-500 outline-none sm:min-h-[340px]"
         value=""
       />
     </div>
@@ -89,6 +87,16 @@ interface CodingLabProps {
   userId: string;
   userName?: string;
   scopeLabel?: string;
+}
+
+interface CodeRunSnapshot {
+  runId: number;
+  tabId: string;
+  language: CodingLanguageId;
+  filename: string;
+  title: string;
+  code: string;
+  stdin: string;
 }
 
 type LeftTab = "programs" | "lessons" | "snippets" | "extensions";
@@ -154,6 +162,7 @@ export function CodingLab({ userId, userName, scopeLabel }: CodingLabProps) {
   const workspaceKey = `vidyasetu:coding:workspace:${safeUid}`;
   const snippetsKey = `vidyasetu:coding:snippets:${safeUid}`;
   const settingsKey = `vidyasetu:coding:settings:${safeUid}`;
+  const runCountKey = `vidyasetu:coding:runs:${safeUid}`;
 
   // Multi-tab workspace state
   const [tabs, setTabs] = useState<OpenEditorTab[]>(() => [createInitialTab("c")]);
@@ -167,6 +176,7 @@ export function CodingLab({ userId, userName, scopeLabel }: CodingLabProps) {
   const [settings, setSettings] = useState<CodingEditorSettings>(DEFAULT_EDITOR_SETTINGS);
   const [fontSize, setFontSize] = useState<number>(14);
   const [leftOpen, setLeftOpen] = useState<boolean>(true);
+  const [mobileSidebarOpen, setMobileSidebarOpen] = useState(false);
   const [terminalOpen, setTerminalOpen] = useState<boolean>(true);
   const [zenMode, setZenMode] = useState<boolean>(false);
   const [leftTab, setLeftTab] = useState<LeftTab>("programs");
@@ -189,6 +199,7 @@ export function CodingLab({ userId, userName, scopeLabel }: CodingLabProps) {
   const [running, setRunning] = useState(false);
   const [elapsedTenths, setElapsedTenths] = useState(0);
   const [runResult, setRunResult] = useState<CodeRunResponse | null>(null);
+  const [runSnapshot, setRunSnapshot] = useState<CodeRunSnapshot | null>(null);
   const [consoleLogs, setConsoleLogs] = useState<ConsoleEntry[]>([]);
   const [previewSrcDoc, setPreviewSrcDoc] = useState<string>("");
   const [treeData, setTreeData] = useState<{ root: SafeTreeNode; stats: string } | null>(null);
@@ -211,8 +222,8 @@ export function CodingLab({ userId, userName, scopeLabel }: CodingLabProps) {
   const editorContainerRef = useRef<HTMLDivElement | null>(null);
   const snippetCleanupRef = useRef<(() => void) | null>(null);
   const enabledPacksRef = useRef<Record<LanguagePackId, boolean>>(settings.enabledPacks);
-  const workerHandleRef = useRef<JsWorkerHandle | null>(null);
   const runAbortRef = useRef<AbortController | null>(null);
+  const runSequenceRef = useRef(0);
   const tutorAbortRef = useRef<AbortController | null>(null);
   const toastTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const runHandlerRef = useRef<(skipCache?: boolean) => void>(() => {});
@@ -232,6 +243,28 @@ export function CodingLab({ userId, userName, scopeLabel }: CodingLabProps) {
   const jsCode = activeTab.js || "";
   const stdin = activeTab.stdin || "";
   const isDark = settings.theme === "vs-dark";
+  const editorOptions = useMemo(
+    () => ({
+      fontSize,
+      minimap: { enabled: settings.minimap },
+      wordWrap: settings.wordWrap ? ("on" as const) : ("off" as const),
+      automaticLayout: true,
+      scrollBeyondLastLine: false,
+      tabSize: settings.tabSize,
+      bracketPairColorization: { enabled: settings.bracketColorization },
+      autoClosingBrackets: settings.autoClosingBrackets ? ("always" as const) : ("never" as const),
+      autoClosingQuotes: settings.autoClosingBrackets ? ("always" as const) : ("never" as const),
+      padding: { top: 10, bottom: 10 },
+    }),
+    [
+      fontSize,
+      settings.minimap,
+      settings.wordWrap,
+      settings.tabSize,
+      settings.bracketColorization,
+      settings.autoClosingBrackets,
+    ]
+  );
 
   const showToast = useCallback((msg: string) => {
     setToast(msg);
@@ -404,7 +437,6 @@ export function CodingLab({ userId, userName, scopeLabel }: CodingLabProps) {
   // Cleanup workers, abort controllers, and Monaco snippet providers on unmount
   useEffect(() => {
     return () => {
-      workerHandleRef.current?.cancel();
       runAbortRef.current?.abort();
       tutorAbortRef.current?.abort();
       snippetCleanupRef.current?.();
@@ -591,10 +623,6 @@ export function CodingLab({ userId, userName, scopeLabel }: CodingLabProps) {
   }, [language, showToast]);
 
   const handleStop = useCallback(() => {
-    if (workerHandleRef.current) {
-      workerHandleRef.current.cancel();
-      workerHandleRef.current = null;
-    }
     if (runAbortRef.current) {
       runAbortRef.current.abort();
       runAbortRef.current = null;
@@ -778,7 +806,30 @@ export function CodingLab({ userId, userName, scopeLabel }: CodingLabProps) {
 
   const handleRun = useCallback(
     async (skipCache = false) => {
+      const runId = ++runSequenceRef.current;
       handleStop();
+      try {
+        const previousCount = Number(localStorage.getItem(runCountKey) || "0");
+        const nextCount =
+          Number.isSafeInteger(previousCount) && previousCount >= 0 ? previousCount + 1 : 1;
+        localStorage.setItem(runCountKey, String(nextCount));
+      } catch (error) {
+        console.error("Could not update Coding Lab run activity.", error);
+        showToast("Run started, but activity could not be saved.");
+      }
+      const programTitle =
+        ALL_PRACTICE_PROGRAMS.find((program) => program.id === activeTab.programId)?.title ||
+        activeTab.filename;
+      setRunSnapshot({
+        runId,
+        tabId: activeTab.id,
+        language,
+        filename: activeTab.filename,
+        title: programTitle,
+        code,
+        stdin,
+      });
+      setRunResult(null);
       setRunnerConfigNotice(null);
       setConsoleLogs([]);
       setTreeData(null);
@@ -895,23 +946,6 @@ export function CodingLab({ userId, userName, scopeLabel }: CodingLabProps) {
         return;
       }
 
-      if (language === "javascript") {
-        setRunning(true);
-        setOutputTab("output");
-        setMobilePane("output");
-        const handle = runJavaScriptInWorker(code, stdin, 5000);
-        workerHandleRef.current = handle;
-        const out = await handle.promise;
-        if (workerHandleRef.current === handle) {
-          workerHandleRef.current = null;
-        }
-        setConsoleLogs(out.logs);
-        setRunResult(out);
-        setLastMarkers(parseErrorMarkers("javascript", out.compile_output, out.stderr));
-        setRunning(false);
-        return;
-      }
-
       // Sandboxed server languages via POST /api/code/run
       setRunning(true);
       setOutputTab("output");
@@ -927,13 +961,13 @@ export function CodingLab({ userId, userName, scopeLabel }: CodingLabProps) {
             language,
             code,
             stdin,
-            filename: activeTab.filename,
             skipCache,
           }),
           signal: controller.signal,
         });
 
         const data = (await res.json()) as CodeRunResponse & { code?: string; message?: string };
+        if (runSequenceRef.current !== runId) return;
         if (!res.ok) {
           if (res.status === 503 && data.code === "RUNNER_NOT_CONFIGURED") {
             setRunnerConfigNotice(data.message || "Server code runner is not configured yet.");
@@ -954,6 +988,7 @@ export function CodingLab({ userId, userName, scopeLabel }: CodingLabProps) {
           setLastMarkers(parseErrorMarkers(language, data.compile_output, data.stderr));
         }
       } catch (err) {
+        if (runSequenceRef.current !== runId) return;
         if (err instanceof Error && err.name === "AbortError") {
           setRunResult({
             status: "timeout",
@@ -980,13 +1015,13 @@ export function CodingLab({ userId, userName, scopeLabel }: CodingLabProps) {
           });
         }
       } finally {
-        if (runAbortRef.current === controller) {
+        if (runSequenceRef.current === runId && runAbortRef.current === controller) {
           runAbortRef.current = null;
         }
-        setRunning(false);
+        if (runSequenceRef.current === runId) setRunning(false);
       }
     },
-    [activeTab.filename, code, cssCode, handleStop, jsCode, language, stdin]
+    [activeTab.filename, activeTab.id, activeTab.programId, code, cssCode, handleStop, jsCode, language, runCountKey, showToast, stdin]
   );
 
   runHandlerRef.current = handleRun;
@@ -995,6 +1030,7 @@ export function CodingLab({ userId, userName, scopeLabel }: CodingLabProps) {
 
   const handleLoadProgram = useCallback(
     (p: PracticeProgram) => {
+      setMobileSidebarOpen(false);
       const fname = getProgramFilename(p);
       const existing = tabs.find((t) => t.programId === p.id);
       if (existing) {
@@ -1019,6 +1055,48 @@ export function CodingLab({ userId, userName, scopeLabel }: CodingLabProps) {
       });
     },
     [tabs, activateTab, openOrFocusTab]
+  );
+  const handleLoadProgramRef = useRef(handleLoadProgram);
+  handleLoadProgramRef.current = handleLoadProgram;
+  const handleOpenProgramFromSidebar = useCallback(
+    (program: PracticeProgram) => handleLoadProgramRef.current(program),
+    []
+  );
+
+  const handleOpenGeneratedProgram = useCallback(
+    (payload: {
+      filename: string;
+      language: CodingLanguageId;
+      code: string;
+      stdin: string;
+      expectedOutput: string;
+    }) => {
+      openOrFocusTab({
+        id: `tab-ai-${Date.now()}`,
+        filename: ensureExtension(payload.filename, payload.language),
+        language: payload.language,
+        code: payload.code,
+        savedCode: payload.code,
+        stdin: payload.stdin,
+        expectedOutput: payload.expectedOutput || undefined,
+        dirty: false,
+      });
+      setMobileSidebarOpen(false);
+      showToast(`Opened ${payload.filename}`);
+    },
+    [openOrFocusTab, showToast]
+  );
+
+  const handleLoadSampleStdin = useCallback(
+    (sample: string) => {
+      patchActiveTab({ stdin: sample });
+      setTerminalOpen(true);
+      setOutputTab("stdin");
+      setMobilePane("output");
+      setMobileSidebarOpen(false);
+      showToast("Loaded sample input.");
+    },
+    [patchActiveTab, showToast]
   );
 
   const handleExplainWithTutor = useCallback(async () => {
@@ -1322,6 +1400,7 @@ export function CodingLab({ userId, userName, scopeLabel }: CodingLabProps) {
               setLeftOpen(true);
               setLeftTab("extensions");
               setMobilePane("learn");
+              setMobileSidebarOpen(true);
               setZenMode(false);
             },
           },
@@ -1491,7 +1570,7 @@ export function CodingLab({ userId, userName, scopeLabel }: CodingLabProps) {
       { id: "wrap", label: "Toggle Word Wrap", run: () => setSettings((s) => ({ ...s, wordWrap: !s.wordWrap })) },
       { id: "minimap", label: "Toggle Minimap", run: () => setSettings((s) => ({ ...s, minimap: !s.minimap })) },
       { id: "theme", label: "Toggle Dark / Light Theme", run: () => setSettings((s) => ({ ...s, theme: s.theme === "vs-dark" ? "light" : "vs-dark" })) },
-      { id: "ext", label: "Open Extensions / Language Packs", run: () => { setLeftOpen(true); setLeftTab("extensions"); setMobilePane("learn"); } },
+      { id: "ext", label: "Open Extensions / Language Packs", run: () => { setLeftOpen(true); setLeftTab("extensions"); setMobilePane("learn"); setMobileSidebarOpen(true); } },
       { id: "tutor", label: "Explain Code / Error with AI Tutor", run: () => void handleExplainWithTutor() },
       { id: "zen", label: "Toggle Zen Mode", run: () => { const next = !zenMode; setZenMode(next); setLeftOpen(!next); setTerminalOpen(!next); } },
       { id: "shortcuts", label: "Show Keyboard Shortcuts", run: () => setInfoModal("shortcuts") },
@@ -1503,16 +1582,21 @@ export function CodingLab({ userId, userName, scopeLabel }: CodingLabProps) {
     language === "html" ? (htmlTab === "html" ? code : htmlTab === "css" ? cssCode : jsCode) : code;
   const editorLang = language === "html" ? (htmlTab === "js" ? "javascript" : htmlTab) : langMeta.monacoId;
 
-  const handleEditorChange = (val: string | undefined) => {
-    const next = val ?? "";
-    if (language === "html") {
-      if (htmlTab === "html") patchActiveTab({ code: next });
-      else if (htmlTab === "css") patchActiveTab({ css: next });
-      else patchActiveTab({ js: next });
-    } else {
-      patchActiveTab({ code: next });
-    }
-  };
+  const handleEditorChange = useCallback(
+    (val: string | undefined) => {
+      const next = val ?? "";
+      React.startTransition(() => {
+        if (language === "html") {
+          if (htmlTab === "html") patchActiveTab({ code: next });
+          else if (htmlTab === "css") patchActiveTab({ css: next });
+          else patchActiveTab({ js: next });
+        } else {
+          patchActiveTab({ code: next });
+        }
+      });
+    },
+    [htmlTab, language, patchActiveTab]
+  );
 
   const handleFormatAction = (mode: "pretty2" | "pretty4" | "minify") => {
     if (language === "json") {
@@ -1552,7 +1636,7 @@ export function CodingLab({ userId, userName, scopeLabel }: CodingLabProps) {
 
   return (
     <div
-      className={`flex h-dvh min-h-screen flex-col overflow-x-hidden lg:overflow-hidden ${
+      className={`flex h-dvh min-h-0 flex-col overflow-hidden ${
         isDark ? "bg-slate-950 text-slate-100" : "bg-slate-100 text-slate-900"
       }`}
     >
@@ -1604,7 +1688,7 @@ export function CodingLab({ userId, userName, scopeLabel }: CodingLabProps) {
             aria-label="Select programming language"
             value={language}
             onChange={(e) => handleSwitchLanguage(e.target.value as CodingLanguageId)}
-            className={`rounded-md border px-2 py-1 text-xs font-bold focus:border-indigo-500 focus:outline-none ${
+            className={`min-h-10 rounded-md border px-2 py-2 text-xs font-bold focus:border-indigo-500 focus:outline-none ${
               isDark
                 ? "border-slate-700 bg-slate-800 text-white"
                 : "border-slate-300 bg-slate-50 text-slate-900"
@@ -1648,7 +1732,7 @@ export function CodingLab({ userId, userName, scopeLabel }: CodingLabProps) {
             type="button"
             onClick={() => void handleRun(false)}
             disabled={running}
-            className="inline-flex items-center gap-1 rounded-md bg-indigo-600 px-3 py-1 text-xs font-bold text-white hover:bg-indigo-500 disabled:opacity-60"
+            className="inline-flex min-h-10 items-center gap-1 rounded-md bg-indigo-600 px-3 py-2 text-xs font-bold text-white hover:bg-indigo-500 disabled:opacity-60"
             title="Run or Validate (Ctrl+Enter)"
           >
             <Play className="h-3 w-3 fill-current" />
@@ -1673,7 +1757,7 @@ export function CodingLab({ userId, userName, scopeLabel }: CodingLabProps) {
           <button
             type="button"
             onClick={handleSave}
-            className={`rounded-md border px-2 py-1 text-[11px] font-semibold ${
+            className={`min-h-10 rounded-md border px-3 py-2 text-[11px] font-semibold ${
               isDark
                 ? "border-slate-700 bg-slate-800 text-slate-200 hover:bg-slate-700"
                 : "border-slate-300 bg-slate-50 text-slate-800 hover:bg-slate-200"
@@ -1686,7 +1770,7 @@ export function CodingLab({ userId, userName, scopeLabel }: CodingLabProps) {
           <button
             type="button"
             onClick={handleDownload}
-            className={`rounded-md border p-1 ${
+            className={`flex h-10 w-10 items-center justify-center rounded-md border ${
               isDark
                 ? "border-slate-700 bg-slate-800 text-slate-300 hover:bg-slate-700"
                 : "border-slate-300 bg-slate-50 text-slate-700 hover:bg-slate-200"
@@ -1726,9 +1810,9 @@ export function CodingLab({ userId, userName, scopeLabel }: CodingLabProps) {
       >
         {(
           [
-            { id: "learn", label: "Explorer / Packs", icon: BookOpen },
+            { id: "learn", label: "Programs", icon: BookOpen },
             { id: "editor", label: "Editor", icon: FileCode2 },
-            { id: "output", label: "Output / Preview", icon: Terminal },
+            { id: "output", label: "Output / Input", icon: Terminal },
           ] as { id: MobilePane; label: string; icon: React.ComponentType<{ className?: string }> }[]
         ).map((tab) => {
           const Icon = tab.icon;
@@ -1736,8 +1820,22 @@ export function CodingLab({ userId, userName, scopeLabel }: CodingLabProps) {
             <button
               key={tab.id}
               type="button"
-              onClick={() => setMobilePane(tab.id)}
-              className={`flex flex-1 items-center justify-center gap-1 py-2 text-[11px] font-bold ${
+              onClick={() => {
+                setMobilePane(tab.id);
+                if (tab.id === "learn") {
+                  setLeftOpen(true);
+                  setMobileSidebarOpen(true);
+                  return;
+                }
+                if (tab.id === "output") {
+                  setTerminalOpen(true);
+                  setOutputTab("output");
+                }
+                document
+                  .getElementById(tab.id === "editor" ? "coding-editor-pane" : "coding-output-pane")
+                  ?.scrollIntoView({ behavior: "smooth", block: "start" });
+              }}
+              className={`flex min-h-11 flex-1 items-center justify-center gap-1 py-2 text-[11px] font-bold ${
                 mobilePane === tab.id
                   ? "border-b-2 border-indigo-500 bg-indigo-500/10 text-indigo-400"
                   : "text-slate-400"
@@ -1751,15 +1849,42 @@ export function CodingLab({ userId, userName, scopeLabel }: CodingLabProps) {
       </div>
 
       {/* Main Responsive Split Workspace */}
-      <div className="flex min-h-0 flex-1 flex-col overflow-y-auto lg:flex-row lg:overflow-hidden">
+      <div className="relative flex min-h-0 flex-1 flex-col overflow-y-auto lg:flex-row lg:overflow-hidden">
+        {mobileSidebarOpen && (
+          <button
+            type="button"
+            aria-label="Close Coding Lab program sidebar"
+            onClick={() => setMobileSidebarOpen(false)}
+            className="absolute inset-0 z-40 bg-slate-950/55 backdrop-blur-[1px] lg:hidden"
+          />
+        )}
         {/* Left Sidebar */}
         <aside
-          className={`${mobilePane === "learn" ? "flex" : "hidden"} ${
-            leftOpen ? "lg:flex" : "lg:hidden"
-          } min-h-0 w-full shrink-0 flex-col border-r lg:w-80 xl:w-96 ${
+          className={`absolute inset-y-0 left-0 z-50 flex w-[min(90vw,24rem)] min-h-0 shrink-0 flex-col border-r shadow-2xl transition-transform duration-300 ${
+            mobileSidebarOpen
+              ? "translate-x-0"
+              : "-translate-x-full pointer-events-none lg:pointer-events-auto"
+          } ${leftOpen ? "lg:flex" : "lg:hidden"} lg:static lg:z-auto lg:h-auto lg:w-80 lg:translate-x-0 lg:shadow-none xl:w-96 ${
             isDark ? "border-slate-800 bg-slate-900/75" : "border-slate-300 bg-white"
           }`}
         >
+          <div className={`flex shrink-0 items-center justify-between border-b px-3 py-2 lg:hidden ${
+            isDark ? "border-slate-800" : "border-slate-200"
+          }`}>
+            <span className={`text-xs font-bold ${isDark ? "text-white" : "text-slate-800"}`}>
+              Programs &amp; tools
+            </span>
+            <button
+              type="button"
+              aria-label="Close program sidebar"
+              onClick={() => setMobileSidebarOpen(false)}
+              className={`flex h-10 w-10 items-center justify-center rounded-lg ${
+                isDark ? "text-slate-300 hover:bg-slate-800" : "text-slate-600 hover:bg-slate-100"
+              }`}
+            >
+              <X className="h-4 w-4" />
+            </button>
+          </div>
           <div className={`flex shrink-0 border-b ${isDark ? "border-slate-800" : "border-slate-200"}`}>
             {(
               [
@@ -1773,7 +1898,7 @@ export function CodingLab({ userId, userName, scopeLabel }: CodingLabProps) {
                 key={t.id}
                 type="button"
                 onClick={() => setLeftTab(t.id)}
-                className={`inline-flex flex-1 items-center justify-center gap-1 py-2 text-[10px] font-bold transition ${
+                className={`inline-flex min-h-11 flex-1 items-center justify-center gap-1 py-2 text-[10px] font-bold transition ${
                   leftTab === t.id
                     ? "border-b-2 border-indigo-500 bg-indigo-500/10 text-indigo-300"
                     : "text-slate-400 hover:text-slate-200"
@@ -1790,27 +1915,13 @@ export function CodingLab({ userId, userName, scopeLabel }: CodingLabProps) {
               <ProgramFinderPanel
                 language={language}
                 activeProgramId={activeTab.programId}
-                onOpenProgram={handleLoadProgram}
-                onOpenGenerated={({ filename, language: genLang, code: genCode, stdin: genStdin, expectedOutput }) => {
-                  openOrFocusTab({
-                    id: `tab-ai-${Date.now()}`,
-                    filename: ensureExtension(filename, genLang),
-                    language: genLang,
-                    code: genCode,
-                    savedCode: genCode,
-                    stdin: genStdin,
-                    expectedOutput: expectedOutput || undefined,
-                    dirty: false,
-                  });
-                  showToast(`Opened ${filename}`);
-                }}
-                onLoadSampleStdin={(sample) => {
-                  patchActiveTab({ stdin: sample });
-                  setTerminalOpen(true);
-                  setOutputTab("stdin");
-                  setMobilePane("output");
-                  showToast("Loaded sample input.");
-                }}
+                activeTabId={activeTab.id}
+                hasCurrentRun={runSnapshot?.tabId === activeTab.id && runSnapshot.code === code}
+                runResult={runResult}
+                runSnapshot={runSnapshot}
+                onOpenProgram={handleOpenProgramFromSidebar}
+                onOpenGenerated={handleOpenGeneratedProgram}
+                onLoadSampleStdin={handleLoadSampleStdin}
               />
             )}
 
@@ -1834,6 +1945,7 @@ export function CodingLab({ userId, userName, scopeLabel }: CodingLabProps) {
                       onClick={() => {
                         patchActiveTab({ code: lesson.snippet });
                         setMobilePane("editor");
+                        setMobileSidebarOpen(false);
                         showToast(`Loaded snippet into ${activeTab.filename}`);
                       }}
                       className="rounded-md bg-slate-800 px-2.5 py-1 text-[10px] font-bold text-white hover:bg-indigo-600"
@@ -1932,10 +2044,11 @@ export function CodingLab({ userId, userName, scopeLabel }: CodingLabProps) {
         </aside>
 
         {/* Center + Bottom Split: Multi-Tab Editor & Terminal */}
-        <div className="flex min-h-0 min-w-0 flex-1 flex-col lg:overflow-y-auto">
+        <div className="flex min-h-0 min-w-0 flex-1 flex-col overflow-y-auto lg:overflow-y-auto">
           {/* Code Editor Pane */}
           <section
-            className={`${mobilePane === "editor" ? "flex" : "hidden"} lg:flex min-h-[460px] flex-1 flex-col border-b ${
+            id="coding-editor-pane"
+            className={`flex min-h-[340px] shrink-0 flex-col border-b lg:min-h-[420px] lg:flex-1 ${
               isDark ? "border-slate-800" : "border-slate-300"
             }`}
           >
@@ -2067,7 +2180,7 @@ export function CodingLab({ userId, userName, scopeLabel }: CodingLabProps) {
             {/* Guaranteed Non-Zero Monaco Editor Container */}
             <div
               ref={editorContainerRef}
-              className="relative h-[65vh] min-h-[420px] w-full flex-1 bg-[#1e1e1e] lg:h-auto lg:min-h-[420px]"
+              className="relative h-[42dvh] min-h-[280px] w-full flex-1 bg-[#1e1e1e] lg:h-auto lg:min-h-[420px]"
             >
               <div className="absolute inset-0">
                 <MonacoEditor
@@ -2096,18 +2209,7 @@ export function CodingLab({ userId, userName, scopeLabel }: CodingLabProps) {
                     requestAnimationFrame(() => ed.layout());
                     setTimeout(() => ed.layout(), 80);
                   }}
-                  options={{
-                    fontSize,
-                    minimap: { enabled: settings.minimap },
-                    wordWrap: settings.wordWrap ? "on" : "off",
-                    automaticLayout: true,
-                    scrollBeyondLastLine: false,
-                    tabSize: settings.tabSize,
-                    bracketPairColorization: { enabled: settings.bracketColorization },
-                    autoClosingBrackets: settings.autoClosingBrackets ? "always" : "never",
-                    autoClosingQuotes: settings.autoClosingBrackets ? "always" : "never",
-                    padding: { top: 10, bottom: 10 },
-                  }}
+                  options={editorOptions}
                 />
               </div>
             </div>
@@ -2116,16 +2218,15 @@ export function CodingLab({ userId, userName, scopeLabel }: CodingLabProps) {
           {/* Bottom Terminal & Output Panel */}
           {terminalOpen && (
             <section
-              className={`${
-                mobilePane === "output" ? "flex" : "hidden"
-              } lg:flex h-[320px] shrink-0 flex-col bg-slate-950 lg:h-64`}
+              id="coding-output-pane"
+              className="flex h-[40dvh] min-h-[280px] shrink-0 flex-col bg-slate-950 lg:h-64"
             >
               <div className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-b border-slate-800 bg-slate-900 px-3 py-1.5">
                 <div className="flex items-center gap-1">
                   <button
                     type="button"
                     onClick={() => setOutputTab("output")}
-                    className={`inline-flex items-center gap-1 rounded-md px-2.5 py-1 text-xs font-bold ${
+                    className={`inline-flex min-h-10 items-center gap-1 rounded-md px-2.5 py-2 text-xs font-bold ${
                       outputTab === "output" ? "bg-slate-800 text-white" : "text-slate-400 hover:text-slate-200"
                     }`}
                   >
@@ -2135,7 +2236,7 @@ export function CodingLab({ userId, userName, scopeLabel }: CodingLabProps) {
                   <button
                     type="button"
                     onClick={() => setOutputTab("stdin")}
-                    className={`rounded-md px-2.5 py-1 text-xs font-bold ${
+                    className={`min-h-10 rounded-md px-2.5 py-2 text-xs font-bold ${
                       outputTab === "stdin" ? "bg-slate-800 text-white" : "text-slate-400 hover:text-slate-200"
                     }`}
                   >
@@ -2312,7 +2413,7 @@ export function CodingLab({ userId, userName, scopeLabel }: CodingLabProps) {
                       value={stdin}
                       onChange={(e) => patchActiveTab({ stdin: e.target.value })}
                       placeholder={langMeta.stdinPlaceholder}
-                      className="flex-1 rounded-lg border border-slate-700 bg-slate-900 p-2.5 font-mono text-xs text-white placeholder:text-slate-500 focus:border-indigo-500 focus:outline-none"
+                      className="min-h-24 flex-1 rounded-lg border border-slate-700 bg-slate-900 p-2.5 font-mono text-sm text-white placeholder:text-slate-500 focus:border-indigo-500 focus:outline-none"
                     />
                   </div>
                 )}

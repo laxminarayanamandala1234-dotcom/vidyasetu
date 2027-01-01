@@ -21,10 +21,47 @@ const JUDGE0_LANGS_TTL_MS = 24 * 60 * 60 * 1000; // 24 hours
 const EXEC_CACHE_TTL_SEC = 10 * 60; // 10 minutes
 const EXEC_CACHE_LRU_MAX = 200;
 const REDIS_OP_TIMEOUT_MS = 400; // Never let slow Redis stall execution
+const REMOTE_RUNNER_TIMEOUT_MS = 5000;
+const WANDBOX_CATALOG_TIMEOUT_MS = 1500;
+const PISTON_API_BASE_URL = "https://emkc.org/api/v2/piston";
+const JUDGE0_CE_BASE_URL = "https://ce.judge0.com";
+const WANDBOX_BASE_URL = "https://wandbox.org/api";
+
+const JUDGE0_CE_LANGUAGE_IDS: Partial<Record<CodingLanguageId, number>> = {
+  javascript: 63,
+  python: 71,
+  c: 50,
+  cpp: 54,
+  java: 62,
+  sql: 82,
+  typescript: 74,
+  php: 68,
+  bash: 87,
+  csharp: 51,
+  go: 95,
+  kotlin: 78,
+  r: 80,
+};
 
 interface Judge0Language {
   id: number;
   name: string;
+}
+
+interface WandboxCompiler {
+  name?: string;
+  language?: string;
+  compiler?: string;
+}
+
+class RunnerServiceError extends Error {
+  status?: number;
+
+  constructor(message: string, status?: number) {
+    super(message);
+    this.name = "RunnerServiceError";
+    this.status = status;
+  }
 }
 
 interface ExecCacheEntry {
@@ -35,6 +72,7 @@ interface ExecCacheEntry {
 declare global {
   var __vidyaJudge0Langs: { items: Judge0Language[]; fetchedAt: number; baseUrl: string } | undefined;
   var __vidyaExecLruCache: Map<string, ExecCacheEntry> | undefined;
+  var __vidyaWandboxCompilers: { items: WandboxCompiler[]; fetchedAt: number } | undefined;
 }
 
 const lruCache = (globalThis.__vidyaExecLruCache ??= new Map<string, ExecCacheEntry>());
@@ -76,17 +114,17 @@ function lruSet(key: string, value: CodeRunResponse): void {
   lruCache.set(key, { value, expiresAt: Date.now() + EXEC_CACHE_TTL_SEC * 1000 });
 }
 
-function computeRunCacheKey(provider: string, lang: string, code: string, stdin: string): string {
+function computeRunCacheKey(provider: string, baseUrl: string, lang: string, code: string, stdin: string): string {
   const hash = crypto
     .createHash("sha256")
-    .update(`${provider}\0${lang}\0${code}\0${stdin}`)
+    .update(`${provider}\0${baseUrl}\0${lang}\0${code}\0${stdin}`)
     .digest("hex");
   return `coderun:v1:${hash}`;
 }
 
 async function getCachedRun(cacheKey: string): Promise<CodeRunResponse | null> {
   const local = lruGet(cacheKey);
-  if (local) return local;
+  if (local?.status === "success" && local.exit_code === 0) return local;
 
   const redis = getRedisClient();
   if (!redis) return null;
@@ -96,7 +134,7 @@ async function getCachedRun(cacheKey: string): Promise<CodeRunResponse | null> {
     REDIS_OP_TIMEOUT_MS,
     null
   );
-  if (remote && (remote.status === "success" || remote.status === "compile_error")) {
+  if (remote?.status === "success" && remote.exit_code === 0) {
     lruSet(cacheKey, remote);
     return remote;
   }
@@ -104,8 +142,7 @@ async function getCachedRun(cacheKey: string): Promise<CodeRunResponse | null> {
 }
 
 function setCachedRun(cacheKey: string, value: CodeRunResponse): void {
-  // Only cache deterministic completed outcomes (never timeouts or transient runtime failures)
-  if (value.status !== "success" && value.status !== "compile_error") return;
+  if (value.status !== "success" || value.exit_code !== 0) return;
   lruSet(cacheKey, value);
 
   const redis = getRedisClient();
@@ -179,6 +216,11 @@ async function resolveJudge0LanguageId(
     }
   }
 
+  const defaultLanguageId = JUDGE0_CE_LANGUAGE_IDS[langId];
+  if (baseUrl === JUDGE0_CE_BASE_URL && defaultLanguageId !== undefined) {
+    return defaultLanguageId;
+  }
+
   const now = Date.now();
   let items =
     globalThis.__vidyaJudge0Langs?.baseUrl === baseUrl &&
@@ -249,20 +291,19 @@ interface Judge0SubmissionPayload {
 
 function normalizeJudge0Result(data: Judge0SubmissionPayload, totalMs: number): CodeRunResponse {
   const statusId = data.status?.id ?? 0;
-  const desc = data.status?.description || "Completed";
-  let status: CodeRunResponse["status"] = "success";
+  const desc = data.status?.description || (statusId === 3 ? "Completed" : "Runner Error");
+  let status: CodeRunResponse["status"] = statusId === 3 ? "success" : "runtime_error";
 
   if (statusId === 5) status = "timeout";
   else if (statusId === 6) status = "compile_error";
-  else if (statusId >= 7 && statusId <= 14) status = "runtime_error";
 
   const timeMs = data.time ? Math.round(parseFloat(data.time) * 1000) : null;
 
   return {
     status,
-    stdout: data.stdout || "",
-    stderr: data.stderr || data.message || "",
-    compile_output: data.compile_output || "",
+    stdout: data.stdout ?? "",
+    stderr: data.stderr ?? data.message ?? "",
+    compile_output: data.compile_output ?? "",
     exit_code: status === "success" ? 0 : 1,
     execution_time_ms: Number.isFinite(timeMs) ? timeMs : null,
     memory_kb: typeof data.memory === "number" ? data.memory : null,
@@ -270,6 +311,68 @@ function normalizeJudge0Result(data: Judge0SubmissionPayload, totalMs: number): 
     runner: "judge0",
     total_ms: totalMs,
     cache_hit: false,
+  };
+}
+
+function findJavaClassEnd(code: string, openBrace: number): number {
+  let depth = 0;
+  for (let index = openBrace; index < code.length; index++) {
+    if (code[index] === "{") depth++;
+    else if (code[index] === "}" && --depth === 0) return index;
+  }
+  return code.length;
+}
+
+function resolveJavaEntryPoint(code: string): { sourceName: string; className: string } {
+  const detectionCode = code.replace(
+    /"""[\s\S]*?"""|\/\*[\s\S]*?\*\/|\/\/[^\r\n]*|"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'/g,
+    (match) => match.replace(/[^\r\n]/g, " ")
+  );
+  const classDeclarations = Array.from(
+    detectionCode.matchAll(/\bclass\s+([A-Za-z_$][\w$]*)\b/g)
+  ).map((match) => {
+    const index = match.index ?? 0;
+    const openBrace = detectionCode.indexOf("{", index);
+    return {
+      name: match[1],
+      index,
+      openBrace,
+      closeBrace: findJavaClassEnd(detectionCode, openBrace),
+    };
+  });
+  const topLevelClasses = classDeclarations.filter(
+    (candidate) =>
+      !classDeclarations.some(
+        (parent) =>
+          parent !== candidate &&
+          parent.openBrace < candidate.index &&
+          parent.closeBrace > candidate.index
+      )
+  );
+  const publicClass = topLevelClasses.find((item) =>
+    /\bpublic\s+(?:(?:abstract|final|strictfp)\s+)*$/.test(
+      detectionCode.slice(0, item.index)
+    )
+  );
+  const mainMethodIndex = detectionCode.search(/\bpublic\s+static\s+void\s+main\s*\(/);
+  const mainClassPath =
+    mainMethodIndex >= 0
+      ? classDeclarations.filter(
+          (item) => item.openBrace < mainMethodIndex && item.closeBrace > mainMethodIndex
+        )
+      : [];
+  const entryClassName =
+    mainClassPath.map((item) => item.name).join("$") ||
+    publicClass?.name ||
+    topLevelClasses[0]?.name ||
+    classDeclarations[0]?.name ||
+    "Main";
+  const sourceName = `${publicClass?.name || mainClassPath[0]?.name || topLevelClasses[0]?.name || entryClassName}.java`;
+  const packageName =
+    detectionCode.match(/^\s*package\s+([A-Za-z_$][\w$]*(?:\.[A-Za-z_$][\w$]*)*)\s*;/m)?.[1];
+  return {
+    sourceName,
+    className: packageName ? `${packageName}.${entryClassName}` : entryClassName,
   };
 }
 
@@ -288,7 +391,7 @@ async function pollJudge0Token(
     step++;
     await new Promise((r) => setTimeout(r, wait));
 
-    const remaining = Math.max(1000, deadlineMs - Date.now());
+    const remaining = Math.max(1, deadlineMs - Date.now());
     const pollRes = await fetch(
       `${baseUrl}/submissions/${encodeURIComponent(token)}?base64_encoded=false`,
       {
@@ -308,7 +411,7 @@ async function pollJudge0Token(
     }
   }
 
-  return { status: { id: 5, description: "Time Limit Exceeded" } };
+  throw new RunnerServiceError("Judge0 did not finish within the 5-second runner timeout.", 504);
 }
 
 async function executeViaJudge0(
@@ -318,20 +421,19 @@ async function executeViaJudge0(
   stdin: string,
   timeoutMs: number,
   startedAt: number
-): Promise<CodeRunResponse | NextResponse> {
-  const headers = buildRunnerHeaders();
+): Promise<CodeRunResponse> {
+  const headers =
+    baseUrl === JUDGE0_CE_BASE_URL
+      ? { "Content-Type": "application/json" }
+      : buildRunnerHeaders();
   const judge0LangId = await resolveJudge0LanguageId(baseUrl, langId, headers, timeoutMs);
 
   if (!judge0LangId) {
-    return NextResponse.json(
-      {
-        status: "error",
-        code: "LANGUAGE_NOT_FOUND",
-        message: `Could not resolve Judge0 language ID for "${langId}". Set ${
-          getLanguageMeta(langId).judge0EnvOverride || "JUDGE0_LANG_*"
-        } in .env.local.`,
-      },
-      { status: 502 }
+    throw new RunnerServiceError(
+      `Could not resolve Judge0 language ID for "${langId}". Set ${
+        getLanguageMeta(langId).judge0EnvOverride || "JUDGE0_LANG_*"
+      } in .env.local.`,
+      502
     );
   }
 
@@ -347,13 +449,9 @@ async function executeViaJudge0(
   });
 
   if (!submitRes.ok) {
-    return NextResponse.json(
-      {
-        status: "error",
-        code: "RUNNER_ERROR",
-        message: `Sandbox runner responded with HTTP ${submitRes.status}.`,
-      },
-      { status: 502 }
+    throw new RunnerServiceError(
+      `Judge0 CE responded with HTTP ${submitRes.status}.`,
+      submitRes.status
     );
   }
 
@@ -373,17 +471,16 @@ async function executeViaPiston(
   langId: CodingLanguageId,
   code: string,
   stdin: string,
-  filename: string | undefined,
   timeoutMs: number,
   startedAt: number
-): Promise<CodeRunResponse | NextResponse> {
+): Promise<CodeRunResponse> {
   const meta = getLanguageMeta(langId);
   const runtimeName = meta.pistonName || langId;
-  const headers = buildRunnerHeaders();
-  const safeName =
-    filename && /^[a-zA-Z0-9._-]+$/.test(filename) && filename.endsWith(meta.extension)
-      ? filename
-      : meta.filename;
+  const headers =
+    baseUrl === PISTON_API_BASE_URL
+      ? { "Content-Type": "application/json" }
+      : buildRunnerHeaders();
+  const javaEntryPoint = langId === "java" ? resolveJavaEntryPoint(code) : null;
 
   const res = await fetch(`${baseUrl}/execute`, {
     method: "POST",
@@ -391,7 +488,7 @@ async function executeViaPiston(
     body: JSON.stringify({
       language: runtimeName,
       version: "*",
-      files: [{ name: safeName, content: code }],
+      files: [{ name: javaEntryPoint?.sourceName || getLanguageMeta(langId).filename, content: code }],
       stdin,
       run_timeout: Math.min(timeoutMs, 10000),
       compile_timeout: Math.min(timeoutMs, 10000),
@@ -400,24 +497,33 @@ async function executeViaPiston(
   });
 
   if (!res.ok) {
-    return NextResponse.json(
-      {
-        status: "error",
-        code: "RUNNER_ERROR",
-        message: `Piston runner responded with HTTP ${res.status}.`,
-      },
-      { status: 502 }
-    );
+    throw new RunnerServiceError(`Piston runner responded with HTTP ${res.status}.`, res.status);
   }
 
   const data = (await res.json()) as {
     compile?: { stdout?: string; stderr?: string; output?: string; code?: number | null };
-    run?: { stdout?: string; stderr?: string; output?: string; code?: number | null; signal?: string | null };
+    run?: {
+      stdout?: string;
+      stderr?: string;
+      output?: string;
+      code?: number | null;
+      signal?: string | null;
+      time?: number | null;
+    };
   };
 
-  const compileFailed = data.compile && typeof data.compile.code === "number" && data.compile.code !== 0;
+  const compileFailed = Boolean(
+    data.compile &&
+      ((typeof data.compile.code === "number" && data.compile.code !== 0) ||
+        (!data.run && Boolean(data.compile.stderr || data.compile.output)))
+  );
   const timedOut = data.run?.signal === "SIGKILL";
   const runFailed = data.run && typeof data.run.code === "number" && data.run.code !== 0;
+  const compileOutput = data.compile?.stderr || data.compile?.output || data.compile?.stdout || "";
+  const stdout =
+    data.run?.stdout || (!data.run?.stderr ? data.run?.output : "") || "";
+  const stderr = data.run?.stderr || "";
+  const totalMs = Math.max(1, Math.round(performance.now() - startedAt));
 
   let status: CodeRunResponse["status"] = "success";
   let statusLabel = "Passed";
@@ -434,17 +540,160 @@ async function executeViaPiston(
 
   return {
     status,
-    stdout: data.run?.stdout || "",
-    stderr: data.run?.stderr || "",
-    compile_output: data.compile?.stderr || data.compile?.output || "",
+    stdout,
+    stderr,
+    compile_output: compileOutput,
     exit_code: compileFailed ? (data.compile?.code ?? 1) : (data.run?.code ?? 0),
-    execution_time_ms: null,
+    execution_time_ms:
+      typeof data.run?.time === "number" && Number.isFinite(data.run.time)
+        ? Math.round(data.run.time * 1000)
+        : totalMs,
     memory_kb: null,
     status_label: statusLabel,
     runner: "piston",
-    total_ms: Math.round(performance.now() - startedAt),
+    total_ms: totalMs,
     cache_hit: false,
   };
+}
+
+async function resolveWandboxCompiler(langId: CodingLanguageId): Promise<string> {
+  const cached = globalThis.__vidyaWandboxCompilers;
+  let compilers =
+    cached && Date.now() - cached.fetchedAt < JUDGE0_LANGS_TTL_MS
+      ? cached.items
+      : undefined;
+
+  if (!compilers) {
+    try {
+      const response = await fetch(`${WANDBOX_BASE_URL}/list.json`, {
+        method: "GET",
+        signal: AbortSignal.timeout(WANDBOX_CATALOG_TIMEOUT_MS),
+      });
+      if (!response.ok) throw new Error(`Wandbox compiler list responded with HTTP ${response.status}.`);
+      const data = (await response.json()) as WandboxCompiler[];
+      if (!Array.isArray(data)) throw new Error("Wandbox returned an invalid compiler list.");
+      compilers = data;
+      globalThis.__vidyaWandboxCompilers = { items: data, fetchedAt: Date.now() };
+    } catch {
+      compilers = [];
+    }
+  }
+
+  const languageNames: Partial<Record<CodingLanguageId, string[]>> = {
+    python: ["python"],
+    c: ["c"],
+    cpp: ["c++"],
+    java: ["java"],
+    javascript: ["javascript", "node"],
+    sql: ["sql", "sqlite"],
+    typescript: ["typescript"],
+    php: ["php"],
+    bash: ["bash"],
+    csharp: ["c#", "csharp", "mono"],
+    go: ["go"],
+    kotlin: ["kotlin"],
+    r: ["r"],
+  };
+  const expected = languageNames[langId];
+  if (!expected) throw new RunnerServiceError(`Wandbox fallback does not support "${langId}".`);
+
+  const match = compilers.find((item) => {
+    const language = item.language?.trim().toLowerCase() || "";
+    return (
+      item.compiler &&
+      expected.some((name) => language === name || language.startsWith(`${name} `))
+    );
+  });
+  if (match?.compiler) return match.compiler;
+
+  const knownCompiler: Partial<Record<CodingLanguageId, string>> = {
+    python: "cpython-3.13.1",
+    c: "gcc-head",
+    cpp: "gcc-head",
+    java: "openjdk-jdk-21+35",
+  };
+  const fallback = knownCompiler[langId];
+  if (fallback) return fallback;
+  throw new RunnerServiceError(`Wandbox has no available ${expected[0]} compiler.`);
+}
+
+interface WandboxCompilePayload {
+  compiler_output?: string | null;
+  compiler_error?: string | null;
+  program_output?: string | null;
+  program_error?: string | null;
+  status?: string | number | null;
+  signal?: string | null;
+  time?: string | number | null;
+  memory?: number | null;
+}
+
+async function executeViaWandbox(
+  langId: CodingLanguageId,
+  code: string,
+  stdin: string,
+  startedAt: number
+): Promise<CodeRunResponse> {
+  const compiler = await resolveWandboxCompiler(langId);
+  const response = await fetch(`${WANDBOX_BASE_URL}/compile.json`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ compiler, code, stdin }),
+    signal: AbortSignal.timeout(REMOTE_RUNNER_TIMEOUT_MS),
+  });
+  if (!response.ok) {
+    throw new RunnerServiceError(`Wandbox responded with HTTP ${response.status}.`, response.status);
+  }
+
+  const data = (await response.json()) as WandboxCompilePayload;
+  const compileOutput = data.compiler_error ?? data.compiler_output ?? "";
+  const stderr = data.program_error ?? "";
+  const parsedStatus = typeof data.status === "number" ? data.status : Number(data.status);
+  const compileFailed = Boolean(data.compiler_error) || (Number.isFinite(parsedStatus) && parsedStatus !== 0 && !stderr);
+  const timedOut = /SIGKILL|TIMEOUT/i.test(data.signal || "");
+  const hasRuntimeError = Boolean(stderr) || (Number.isFinite(parsedStatus) && parsedStatus !== 0);
+  let status: CodeRunResponse["status"] = "success";
+  let statusLabel = "Passed";
+  if (compileFailed) {
+    status = "compile_error";
+    statusLabel = "Compile Error";
+  } else if (timedOut) {
+    status = "timeout";
+    statusLabel = "Timeout";
+  } else if (hasRuntimeError) {
+    status = "runtime_error";
+    statusLabel = "Runtime Error";
+  }
+
+  const elapsedSeconds = data.time === undefined || data.time === null ? Number.NaN : Number(data.time);
+  const executionTimeMs = Number.isFinite(elapsedSeconds) ? Math.round(elapsedSeconds * 1000) : null;
+  return {
+    status,
+    stdout: data.program_output ?? "",
+    stderr,
+    compile_output: compileOutput,
+    exit_code: status === "success" ? 0 : (Number.isFinite(parsedStatus) ? parsedStatus : 1),
+    execution_time_ms: executionTimeMs,
+    memory_kb: typeof data.memory === "number" ? data.memory : null,
+    status_label: statusLabel,
+    runner: "wandbox",
+    total_ms: Math.max(1, Math.round(performance.now() - startedAt)),
+    cache_hit: false,
+  };
+}
+
+function canFallbackRunner(error: unknown): boolean {
+  if (error instanceof RunnerServiceError) {
+    return error.status === 401 || error.status === 502 || (error.status !== undefined && error.status >= 500);
+  }
+  return (
+    error instanceof TypeError ||
+    (error instanceof Error && (error.name === "TimeoutError" || error.name === "AbortError"))
+  );
+}
+
+function getRunnerErrorMessage(error: unknown): string {
+  return error instanceof Error ? error.message : String(error);
 }
 
 export async function POST(req: Request) {
@@ -454,7 +703,6 @@ export async function POST(req: Request) {
     language?: unknown;
     code?: unknown;
     stdin?: unknown;
-    filename?: unknown;
     skipCache?: unknown;
   };
   try {
@@ -466,7 +714,13 @@ export async function POST(req: Request) {
     );
   }
 
-  const rawLang = typeof body.language === "string" ? body.language.trim().toLowerCase() : "";
+  const requestedLanguage = typeof body.language === "string" ? body.language.trim().toLowerCase() : "";
+  const rawLang =
+    requestedLanguage === "python3"
+      ? "python"
+      : requestedLanguage === "node"
+        ? "javascript"
+        : requestedLanguage;
   if (!rawLang || !SERVER_LANGUAGE_ALLOWLIST.has(rawLang)) {
     return NextResponse.json(
       {
@@ -503,8 +757,6 @@ export async function POST(req: Request) {
   }
 
   const skipCache = body.skipCache === true;
-  const filename = typeof body.filename === "string" ? body.filename.trim() : undefined;
-
   const userId = await getAuthenticatedUserId().catch(() => null);
   const rateKey = userId || getClientIp(req);
   const rate = await checkRunRateLimit(rateKey);
@@ -519,23 +771,15 @@ export async function POST(req: Request) {
     );
   }
 
-  const baseUrl = process.env.CODE_RUNNER_URL?.trim().replace(/\/+$/, "");
-  if (!baseUrl) {
-    return NextResponse.json(
-      {
-        status: "error",
-        code: "RUNNER_NOT_CONFIGURED",
-        message:
-          "Server runner is not configured yet. Add CODE_RUNNER_URL (and optional CODE_RUNNER_API_KEY) to .env.local. HTML/CSS/JS, JavaScript, XML, and JSON run directly in your browser right now.",
-      },
-      { status: 503 }
-    );
-  }
-
-  const provider = (process.env.CODE_RUNNER_PROVIDER?.trim().toLowerCase() || "judge0") as
+  const configuredBaseUrl = process.env.CODE_RUNNER_URL?.trim().replace(/\/+$/, "");
+  const provider = (configuredBaseUrl
+    ? process.env.CODE_RUNNER_PROVIDER?.trim().toLowerCase() || "judge0"
+    : "judge0") as
     | "judge0"
     | "piston";
-  const cacheKey = computeRunCacheKey(provider, rawLang, code, stdin);
+  const baseUrl = configuredBaseUrl || JUDGE0_CE_BASE_URL;
+  const language = rawLang as CodingLanguageId;
+  const cacheKey = computeRunCacheKey(provider, baseUrl, rawLang, code, stdin);
 
   if (!skipCache) {
     const cached = await getCachedRun(cacheKey);
@@ -548,58 +792,87 @@ export async function POST(req: Request) {
     }
   }
 
-  const rawTimeout = Number(process.env.CODE_RUNNER_TIMEOUT_MS || "10000");
-  const timeoutMs = Number.isFinite(rawTimeout) ? Math.min(Math.max(rawTimeout, 2000), 20000) : 10000;
+  const timeoutMs = REMOTE_RUNNER_TIMEOUT_MS;
+  const attempts: { provider: "judge0" | "piston"; baseUrl: string }[] = [
+    { provider, baseUrl },
+  ];
+  if (provider !== "judge0" || baseUrl !== JUDGE0_CE_BASE_URL) {
+    attempts.push({ provider: "judge0", baseUrl: JUDGE0_CE_BASE_URL });
+  }
+
+  let lastError: unknown = null;
+  const runnerFailures: string[] = [];
+  for (const attempt of attempts) {
+    try {
+      const result =
+        attempt.provider === "piston"
+          ? await executeViaPiston(
+              attempt.baseUrl,
+              language,
+              code,
+              stdin,
+              timeoutMs,
+              startedAt
+            )
+          : await executeViaJudge0(
+              attempt.baseUrl,
+              language,
+              code,
+              stdin,
+              timeoutMs,
+              startedAt
+            );
+      if (result.status === "timeout") {
+        lastError = new RunnerServiceError(`${attempt.provider} execution exceeded the 5-second timeout.`, 504);
+        runnerFailures.push(`${attempt.provider}: execution exceeded the 5-second timeout`);
+        continue;
+      }
+      setCachedRun(cacheKey, result);
+      return NextResponse.json(result);
+    } catch (error) {
+      lastError = error;
+      runnerFailures.push(`${attempt.provider}: ${getRunnerErrorMessage(error)}`);
+      if (!canFallbackRunner(error)) break;
+    }
+  }
 
   try {
-    const result =
-      provider === "piston"
-        ? await executeViaPiston(
-            baseUrl,
-            rawLang as CodingLanguageId,
-            code,
-            stdin,
-            filename,
-            timeoutMs,
-            startedAt
-          )
-        : await executeViaJudge0(
-            baseUrl,
-            rawLang as CodingLanguageId,
-            code,
-            stdin,
-            timeoutMs,
-            startedAt
-          );
-
-    if (result instanceof NextResponse) return result;
-    setCachedRun(cacheKey, result);
-    return NextResponse.json(result);
-  } catch (err) {
-    const isTimeout = err instanceof Error && (err.name === "TimeoutError" || err.name === "AbortError");
-    if (isTimeout) {
-      const normalized: CodeRunResponse = {
-        status: "timeout",
-        stdout: "",
-        stderr: `Execution timed out after ${timeoutMs}ms.`,
-        compile_output: "",
-        exit_code: 124,
-        execution_time_ms: timeoutMs,
-        memory_kb: null,
-        status_label: "Timeout",
-        runner: provider,
-        total_ms: Math.round(performance.now() - startedAt),
-        cache_hit: false,
-      };
-      return NextResponse.json(normalized);
-    }
-    return NextResponse.json(
-      {
-        status: "error",
-        code: "RUNNER_UNREACHABLE",
-        message: "Unable to reach the configured code runner service. Verify CODE_RUNNER_URL.",
-      },
-      { status: 502 }
+    const result = await executeViaWandbox(
+      language,
+      code,
+      stdin,
+      startedAt
     );
+    if (result.status === "timeout") {
+      lastError = new RunnerServiceError("Wandbox execution exceeded the 5-second timeout.", 504);
+      runnerFailures.push("Wandbox: execution exceeded the 5-second timeout");
+    } else {
+      setCachedRun(cacheKey, result);
+      return NextResponse.json(result);
+    }
+  } catch (error) {
+    lastError = error;
+    runnerFailures.push(`Wandbox: ${getRunnerErrorMessage(error)}`);
   }
+
+  const message = [
+    "The remote sandbox is temporarily unavailable.",
+    runnerFailures.join(" | ") || getRunnerErrorMessage(lastError || "No external sandbox is available."),
+  ]
+    .filter(Boolean)
+    .join(" ");
+  const unavailable: CodeRunResponse = {
+    status: "runtime_error",
+    stdout: "",
+    stderr: message,
+    compile_output: "",
+    exit_code: 1,
+    execution_time_ms: null,
+    memory_kb: null,
+    status_label: "Runner Unavailable",
+    runner: "unavailable",
+    total_ms: Math.max(1, Math.round(performance.now() - startedAt)),
+    cache_hit: false,
+  };
+  return NextResponse.json(unavailable);
 }

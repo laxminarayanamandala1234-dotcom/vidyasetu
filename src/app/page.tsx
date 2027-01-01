@@ -4,25 +4,32 @@ import React, { useEffect, useState } from "react";
 import Link from "next/link";
 import {
   AlertTriangle,
+  Bell,
   BookOpen,
+  BookOpenCheck,
   CalendarClock,
   Code2,
   Gamepad2,
   GraduationCap,
+  Home,
   LogOut,
   MessageSquareText,
+  Search,
   SlidersHorizontal,
   Sparkles,
+  UserRound,
 } from "lucide-react";
 import { AuthOnboarding } from "@/components/AuthOnboarding";
 import { GameArena } from "@/components/GameArena";
+import { HomeworkSolver } from "@/components/HomeworkSolver";
 import { StudyChatBox, type ActiveNoteContextPayload } from "@/components/StudyChatBox";
 import { StudyPlannerTimer } from "@/components/StudyPlannerTimer";
 import { SyllabusWorkspace } from "@/components/SyllabusWorkspace";
+import { ThemeToggle } from "@/components/ThemeToggle";
 import { WeakTopicsPanel } from "@/components/WeakTopicsPanel";
 import type { StudentProfile, StudyPlanBlock, SyllabusMode, SyllabusSubject, WeakTopicItem } from "@/lib/types";
 
-type TabId = "syllabus" | "planner" | "weak" | "chat" | "games";
+type TabId = "syllabus" | "planner" | "weak" | "chat" | "games" | "homework";
 
 export default function HomePage() {
   const [booting, setBooting] = useState(true);
@@ -30,11 +37,13 @@ export default function HomePage() {
   const [editingStream, setEditingStream] = useState(false);
 
   const [activeTab, setActiveTab] = useState<TabId>("syllabus");
+  const [mobileSearchActive, setMobileSearchActive] = useState(false);
   const [syllabusMode, setSyllabusMode] = useState<SyllabusMode>("academic");
   const [subjects, setSubjects] = useState<SyllabusSubject[]>([]);
   const [selectedSubjectId, setSelectedSubjectId] = useState("");
   const [selectedTopicId, setSelectedTopicId] = useState("");
   const [activeNoteContext, setActiveNoteContext] = useState<ActiveNoteContextPayload | null>(null);
+  const [queuedChatPrompt, setQueuedChatPrompt] = useState<string | null>(null);
 
   const [blocks, setBlocks] = useState<StudyPlanBlock[]>([]);
   const [weakItems, setWeakItems] = useState<WeakTopicItem[]>([]);
@@ -111,6 +120,15 @@ export default function HomePage() {
   }, []);
 
   useEffect(() => {
+    const handleProfileUpdate = (event: Event) => {
+      const updatedProfile = (event as CustomEvent<StudentProfile>).detail;
+      if (updatedProfile?.userId) setProfile(updatedProfile);
+    };
+    window.addEventListener("vidyasetu:profile-updated", handleProfileUpdate);
+    return () => window.removeEventListener("vidyasetu:profile-updated", handleProfileUpdate);
+  }, []);
+
+  useEffect(() => {
     if (profile && profile.onboardingCompleted) {
       loadWorkspaceData(profile, syllabusMode);
     }
@@ -171,6 +189,7 @@ export default function HomePage() {
 
   async function handleLogout() {
     await fetch("/api/auth/logout", { method: "POST" });
+    window.dispatchEvent(new Event("vidyasetu:profile-logged-out"));
     setProfile(null);
     setSubjects([]);
     setBlocks([]);
@@ -179,7 +198,7 @@ export default function HomePage() {
 
   if (booting) {
     return (
-      <div className="flex min-h-screen items-center justify-center text-sm font-medium text-slate-500">
+      <div className="flex min-h-dvh items-center justify-center text-sm font-medium text-slate-500">
         Loading VidyaSetu workspace...
       </div>
     );
@@ -193,6 +212,7 @@ export default function HomePage() {
           setSelectedSubjectId("");
           setSelectedTopicId("");
           setProfile(updated);
+          window.dispatchEvent(new CustomEvent("vidyasetu:profile-updated", { detail: updated }));
           setEditingStream(false);
         }}
       />
@@ -200,6 +220,7 @@ export default function HomePage() {
   }
 
   const activeSubject = subjects.find((s) => s.id === selectedSubjectId) || subjects[0] || null;
+  const activeTopic = activeSubject?.topics.find((topic) => topic.id === selectedTopicId) || activeSubject?.topics[0] || null;
   const activeWeakCount = weakItems.filter((i) => i.status === "needs_revision").length;
 
   const streamDisplay =
@@ -217,25 +238,32 @@ export default function HomePage() {
 
   const tabs: { id: TabId; label: string; icon: React.ComponentType<{ className?: string }>; badge?: number }[] = [
     { id: "syllabus", label: "Syllabus & Notes", icon: BookOpen },
+    { id: "homework", label: "Homework Solver", icon: BookOpenCheck },
     { id: "planner", label: "Planner & Focus", icon: CalendarClock, badge: blocks.filter((b) => !b.completed).length },
     { id: "weak", label: "Weak Topics", icon: AlertTriangle, badge: activeWeakCount },
-    { id: "chat", label: "Multilingual Chat", icon: MessageSquareText },
+    { id: "chat", label: "Chat with VidyaSetu", icon: MessageSquareText },
     { id: "games", label: "Game Arena", icon: Gamepad2 },
   ];
 
   return (
-    <div className="min-h-screen bg-slate-50">
+    <div
+      className={
+        activeTab === "chat"
+          ? "flex h-dvh min-h-0 min-w-0 flex-col overflow-hidden bg-slate-50 pb-[calc(3.5rem+env(safe-area-inset-bottom))] sm:pb-0"
+          : "min-h-dvh min-w-0 overflow-x-hidden bg-slate-50"
+      }
+    >
       {/* Top Navbar */}
-      <header className="sticky top-0 z-30 border-b border-slate-200 bg-white/95 backdrop-blur-xs">
-        <div className="mx-auto flex max-w-7xl flex-wrap items-center justify-between gap-3 px-4 py-3">
-          <div className="flex items-center gap-3">
+      <header className="sticky top-0 z-30 shrink-0 border-b border-slate-200 bg-white/95 backdrop-blur-xs">
+        <div className="mx-auto flex max-w-7xl flex-wrap items-center justify-between gap-2 px-3 py-2 sm:gap-3 sm:px-4 sm:py-3">
+          <div className="flex min-w-0 items-center gap-2 sm:gap-3">
             <div className="flex h-9 w-9 items-center justify-center rounded-xl bg-indigo-600 text-white shadow-xs">
               <GraduationCap className="h-5 w-5" />
             </div>
-            <div>
-              <div className="flex items-center gap-2">
+            <div className="min-w-0">
+              <div className="flex min-w-0 items-center gap-2">
                 <span className="text-base font-extrabold tracking-tight text-slate-900">VidyaSetu</span>
-                <span className="rounded-full bg-indigo-50 px-2 py-0.5 text-[11px] font-bold text-indigo-700 ring-1 ring-indigo-200">
+                <span className="hidden max-w-[42vw] truncate rounded-full bg-indigo-50 px-2 py-0.5 text-[11px] font-bold text-indigo-700 ring-1 ring-indigo-200 sm:inline-flex">
                   {streamDisplay}
                 </span>
                 {profile.competitiveTrack !== "none" && (
@@ -244,21 +272,29 @@ export default function HomePage() {
                   </span>
                 )}
               </div>
-              <div className="text-[11px] text-slate-500">
+              <div className="hidden text-[11px] text-slate-500 sm:block">
                 Welcome, <strong>{profile.fullName}</strong> • {profile.xp} XP • {profile.streakDays}d Streak
               </div>
             </div>
           </div>
 
-          <div className="flex items-center gap-2">
+          <div className="flex flex-wrap items-center justify-end gap-1.5 sm:gap-2">
+            <ThemeToggle />
             <button
               type="button"
               onClick={() => setEditingStream(true)}
               className="inline-flex items-center gap-1.5 rounded-xl border border-slate-200 bg-white px-3 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-50"
             >
               <SlidersHorizontal className="h-3.5 w-3.5 text-indigo-600" />
-              Switch Stream / Profile
+              Switch Study Stream
             </button>
+            <Link
+              href="/profile"
+              className="inline-flex items-center gap-1.5 rounded-xl border border-slate-200 bg-white px-3 py-1.5 text-xs font-semibold text-slate-700 hover:bg-indigo-50 hover:text-indigo-700"
+            >
+              <UserRound className="h-3.5 w-3.5" />
+              Profile
+            </Link>
             <button
               type="button"
               onClick={handleLogout}
@@ -271,7 +307,7 @@ export default function HomePage() {
         </div>
 
         {/* Navigation Tabs */}
-        <div className="mx-auto flex max-w-7xl gap-1 overflow-x-auto px-4 pb-2">
+        <div className="mx-auto flex max-w-7xl min-w-0 gap-1 overflow-x-auto overscroll-x-contain px-3 pb-2 sm:px-4">
           {tabs.map((tab) => {
             const Icon = tab.icon;
             const active = activeTab === tab.id;
@@ -279,8 +315,11 @@ export default function HomePage() {
               <button
                 key={tab.id}
                 type="button"
-                onClick={() => setActiveTab(tab.id)}
-                className={`inline-flex shrink-0 items-center gap-1.5 rounded-xl px-3.5 py-2 text-xs font-bold transition ${
+                onClick={() => {
+                  setActiveTab(tab.id);
+                  setMobileSearchActive(false);
+                }}
+                className={`inline-flex min-h-10 shrink-0 items-center gap-1.5 rounded-xl px-2.5 py-2 text-xs font-bold transition sm:px-3.5 ${
                   active
                     ? "bg-indigo-600 text-white shadow-xs"
                     : "text-slate-600 hover:bg-slate-100 hover:text-slate-900"
@@ -302,38 +341,75 @@ export default function HomePage() {
           })}
           <Link
             href="/coding"
-            className="inline-flex shrink-0 items-center gap-1.5 rounded-xl bg-slate-900 px-3.5 py-2 text-xs font-bold text-white transition hover:bg-indigo-700"
+            className="inline-flex min-h-11 shrink-0 items-center gap-1.5 rounded-xl bg-slate-900 px-3.5 py-2 text-xs font-bold text-white transition hover:bg-indigo-700"
           >
             <Code2 className="h-3.5 w-3.5 text-emerald-400" />
             <span>Coding Lab</span>
+          </Link>
+          <Link
+            href="/updates"
+            className="inline-flex min-h-11 shrink-0 items-center gap-1.5 rounded-xl border border-indigo-200 bg-indigo-50 px-3.5 py-2 text-xs font-bold text-indigo-800 transition hover:bg-indigo-100"
+          >
+            <Bell className="h-3.5 w-3.5" />
+            <span>Updates</span>
           </Link>
         </div>
       </header>
 
       {/* Main Content */}
-      <main className="mx-auto max-w-7xl px-4 py-6">
+      <main
+        className={
+          activeTab === "chat"
+            ? "min-h-0 min-w-0 flex-1 overflow-hidden"
+            : "mx-auto min-w-0 max-w-7xl px-3 pt-5 pb-20 sm:px-4 sm:py-6"
+        }
+      >
         {activeTab === "syllabus" && (
-          <SyllabusWorkspace
+          <>
+            <Link href="/updates" className="mb-4 flex min-h-16 items-center justify-between gap-3 rounded-2xl border border-indigo-200 bg-indigo-50 px-4 py-3 text-indigo-900 hover:bg-indigo-100">
+              <span className="flex min-w-0 items-center gap-3">
+                <Bell className="h-5 w-5 shrink-0" />
+                <span className="min-w-0">
+                  <span className="block text-sm font-extrabold">Official exam &amp; syllabus updates</span>
+                  <span className="block text-xs text-indigo-800">Browse reviewed notices and newly approved notes</span>
+                </span>
+              </span>
+              <span className="shrink-0 text-xs font-bold">Open hub →</span>
+            </Link>
+            <SyllabusWorkspace
+              profile={profile}
+              syllabusMode={syllabusMode}
+              onChangeSyllabusMode={(m) => {
+                setSelectedSubjectId("");
+                setSelectedTopicId("");
+                setSyllabusMode(m);
+              }}
+              onUpdateScope={handleUpdateScope}
+              subjects={subjects}
+              selectedSubjectId={selectedSubjectId}
+              selectedTopicId={selectedTopicId}
+              onSelectSubject={setSelectedSubjectId}
+              onSelectTopic={setSelectedTopicId}
+              onFlagWeakTopic={handleFlagWeakTopic}
+              onRefreshSyllabus={() => loadWorkspaceData(profile, syllabusMode)}
+              onAskTutorAboutNote={(noteCtx) => {
+                setActiveNoteContext(noteCtx);
+                setActiveTab("chat");
+              }}
+              onJumpToGame={() => setActiveTab("games")}
+              onOpenHomework={() => setActiveTab("homework")}
+            />
+          </>
+        )}
+
+        {activeTab === "homework" && (
+          <HomeworkSolver
             profile={profile}
             syllabusMode={syllabusMode}
-            onChangeSyllabusMode={(m) => {
-              setSelectedSubjectId("");
-              setSelectedTopicId("");
-              setSyllabusMode(m);
-            }}
-            onUpdateScope={handleUpdateScope}
-            subjects={subjects}
-            selectedSubjectId={selectedSubjectId}
-            selectedTopicId={selectedTopicId}
-            onSelectSubject={setSelectedSubjectId}
-            onSelectTopic={setSelectedTopicId}
-            onFlagWeakTopic={handleFlagWeakTopic}
-            onRefreshSyllabus={() => loadWorkspaceData(profile, syllabusMode)}
-            onAskTutorAboutNote={(noteCtx) => {
-              setActiveNoteContext(noteCtx);
+            onFollowUpInChat={(prompt) => {
+              setQueuedChatPrompt(prompt);
               setActiveTab("chat");
             }}
-            onJumpToGame={() => setActiveTab("games")}
           />
         )}
 
@@ -364,16 +440,21 @@ export default function HomePage() {
         {activeTab === "chat" && (
           <StudyChatBox
             userId={profile.userId}
-            profile={profile}
+            userName={profile.fullName}
             preferredLanguage={profile.preferredLanguage}
-            activeTopicId={selectedTopicId}
-            activeSubject={activeSubject}
-            activeTopic={activeSubject?.topics.find((t) => t.id === selectedTopicId) || null}
             activeNoteContext={activeNoteContext}
             onClearActiveNoteContext={() => setActiveNoteContext(null)}
             syllabusMode={syllabusMode}
+            studentScopeContext={[
+              streamDisplay,
+              activeSubject?.name,
+              activeTopic ? `${activeTopic.unitTitle}: ${activeTopic.title}` : "",
+            ].filter(Boolean).join(" • ")}
+            initialPrompt={queuedChatPrompt}
+            onInitialPromptConsumed={() => setQueuedChatPrompt(null)}
+            onOpenHomework={() => setActiveTab("homework")}
             scopeKey={activeScopeKey}
-            scopeLabel={streamDisplay}
+            onRefreshSyllabus={() => loadWorkspaceData(profile, syllabusMode)}
             onOpenSuggestedTopic={(subId, topId) => {
               setSelectedSubjectId(subId);
               setSelectedTopicId(topId);
@@ -389,16 +470,47 @@ export default function HomePage() {
             activeSubject={activeSubject}
             activeTopicId={selectedTopicId}
             onScoreRecorded={() => refreshPlannerAndWeak(syllabusMode)}
+            onAskTutor={(prompt) => {
+              setQueuedChatPrompt(prompt);
+              setActiveTab("chat");
+            }}
           />
         )}
       </main>
 
-      <footer className="border-t border-slate-200 bg-white py-4 text-center text-[11px] text-slate-500">
+      <footer className={`border-t border-slate-200 bg-white py-4 text-center text-[11px] text-slate-500 ${
+        activeTab === "chat" ? "hidden" : ""
+      }`}>
         <span className="inline-flex items-center gap-1">
           <Sparkles className="h-3 w-3 text-indigo-600" />
           VidyaSetu Multi-User Learning Platform • School (5–10), TGBIE &amp; BIEAP Inter, JEE/EAMCET/NEET &amp; JNTUH R25
         </span>
       </footer>
+      <nav
+        aria-label="Mobile navigation"
+        className="fixed inset-x-0 bottom-0 z-40 grid grid-cols-5 border-t border-slate-200 bg-white/95 px-1 pt-1 pb-[calc(env(safe-area-inset-bottom)+0.25rem)] shadow-[0_-4px_16px_rgba(15,23,42,0.08)] backdrop-blur sm:hidden"
+      >
+        {[
+          { label: "Home", icon: Home, action: () => { setActiveTab("syllabus"); setMobileSearchActive(false); }, active: activeTab === "syllabus" && !mobileSearchActive },
+          { label: "Search", icon: Search, action: () => { setActiveTab("syllabus"); setMobileSearchActive(true); window.setTimeout(() => document.getElementById("search-panel")?.scrollIntoView({ behavior: "smooth", block: "start" }), 50); }, active: activeTab === "syllabus" && mobileSearchActive },
+          { label: "Chat", icon: MessageSquareText, action: () => { setActiveTab("chat"); setMobileSearchActive(false); }, active: activeTab === "chat" },
+          { label: "Coding", icon: Code2, action: () => { setMobileSearchActive(false); window.location.href = "/coding"; }, active: false },
+          { label: "Games", icon: Gamepad2, action: () => { setActiveTab("games"); setMobileSearchActive(false); }, active: activeTab === "games" },
+        ].map(({ label, icon: Icon, action, active }) => (
+          <button
+            key={label}
+            type="button"
+            onClick={action}
+            aria-current={active ? "page" : undefined}
+            className={`flex min-h-12 min-w-0 flex-col items-center justify-center gap-0.5 rounded-lg text-[10px] font-semibold ${
+              active ? "text-indigo-700" : "text-slate-600"
+            }`}
+          >
+            <Icon className="h-5 w-5" />
+            <span>{label}</span>
+          </button>
+        ))}
+      </nav>
     </div>
   );
 }

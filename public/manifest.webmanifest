@@ -1,0 +1,17 @@
+{
+  "name": "VidyaSetu",
+  "short_name": "VidyaSetu",
+  "description": "Your multilingual study and learning workspace.",
+  "start_url": "/",
+  "display": "standalone",
+  "background_color": "#f8fafc",
+  "theme_color": "#4f46e5",
+  "icons": [
+    {
+      "src": "/vidyasetu-icon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any"
+    }
+  ]
+}

@@ -363,7 +363,7 @@ export async function runDualSearch(params: {
     return {
       id: hit.topicId,
       title: hit.topicTitle,
-      board: profile?.stream === "school" ? (profile.schoolBoard === "AP" ? "AP_SCERT" : "TG_SCERT") : profile?.stream === "inter" ? (profile.interBoard || "TGBIE") : mode === "competitive" ? "COMPETITIVE" : (profile?.engRegulation || "JNTUH_R25"),
+      board: profile?.stream === "school" ? (profile.schoolBoard === "AP" ? "AP_SCERT" : profile.schoolBoard === "CBSE" || profile.schoolBoard === "ICSE" ? profile.schoolBoard : "TG_SCERT") : profile?.stream === "inter" ? (profile.interBoard || "TGBIE") : mode === "competitive" ? "COMPETITIVE" : (profile?.engRegulation || "JNTUH_R25"),
       stream: mode === "competitive" ? "competitive" : profile?.stream || "",
       class_or_year: profile?.stream === "school" ? String(profile.schoolClass || "") : profile?.stream === "inter" ? String(profile.interYear || "") : String(profile?.engYear || ""),
       semester: profile?.stream === "engineering" ? String(profile.engSemester || "") : "",

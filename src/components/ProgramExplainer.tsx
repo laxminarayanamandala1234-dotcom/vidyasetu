@@ -2,16 +2,35 @@
 
 import React, { useState } from "react";
 import { Check, Copy, Cpu, Play, Terminal } from "lucide-react";
-import type { TopicNoteContent } from "@/lib/types";
+import type { LanguageCode, TopicNoteContent } from "@/lib/types";
 import { formatProgramForWhatsApp } from "@/lib/whatsapp";
+import { SpeechControls } from "./SpeechControls";
 import { WhatsAppShareButton } from "./WhatsAppShareButton";
 
-export function ProgramExplainer({ note }: { note: TopicNoteContent }) {
+export function ProgramExplainer({
+  note,
+  preferredLanguage,
+}: {
+  note: TopicNoteContent;
+  preferredLanguage: LanguageCode;
+}) {
   const program = note.program;
   const [copied, setCopied] = useState(false);
   const [activeStep, setActiveStep] = useState(0);
 
   if (!program) return null;
+  const speechText = [
+    program.title,
+    `Sample input: ${program.sampleInput}`,
+    `Sample output: ${program.sampleOutput}`,
+    `Time complexity: ${program.timeComplexity}`,
+    `Space complexity: ${program.spaceComplexity}`,
+    ...program.steps.flatMap((step) => [
+      `Step ${step.step}. ${step.action}`,
+      `Variables and state: ${step.variables}`,
+      step.memoryOrState,
+    ]),
+  ].join(". ");
 
   async function copyCode() {
     if (!program || !navigator.clipboard) return;
@@ -32,6 +51,12 @@ export function ProgramExplainer({ note }: { note: TopicNoteContent }) {
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
+          <SpeechControls
+            id={`program:${note.topicId}`}
+            text={speechText}
+            language={preferredLanguage}
+            compact
+          />
           <button
             type="button"
             onClick={copyCode}

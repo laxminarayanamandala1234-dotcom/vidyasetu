@@ -2,17 +2,37 @@ import crypto from "node:crypto";
 import { NextResponse } from "next/server";
 import { computeActiveStreamKey, getAuthenticatedUserId, getProfileByUserId } from "@/lib/auth";
 import {
+  buildAudioExplanationInstruction,
   getAvailableChatProviders,
   prepareChatContext,
   runStreamingChatWithFallback,
-  type ChatScopeInput,
 } from "@/lib/chat-stream";
+import type { ChatLanguageStyle } from "@/lib/chat-stream";
 import { getDb } from "@/lib/db";
 import { checkRateLimit } from "@/lib/rate-limit";
+import { resolveSearchScope } from "@/lib/search-helpers";
 import type { ChatMessageItem, LanguageCode, SyllabusMode } from "@/lib/types";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
+
+const SUPPORTED_LANGUAGE_CODES: readonly string[] = [
+  "en",
+  "te",
+  "hi",
+  "ta",
+  "kn",
+  "ml",
+  "mr",
+  "bn",
+  "gu",
+  "pa",
+  "ur",
+];
+
+function isLanguageCode(value: unknown): value is LanguageCode {
+  return typeof value === "string" && SUPPORTED_LANGUAGE_CODES.includes(value);
+}
 
 function mapChat(row: Record<string, unknown>): ChatMessageItem {
   let webSources: { title: string; url: string }[] = [];
@@ -48,7 +68,13 @@ export async function GET(req: Request) {
 
   const url = new URL(req.url);
   const mode = (url.searchParams.get("mode") as SyllabusMode) || "academic";
-  const streamKey = computeActiveStreamKey(profile, mode);
+  const generalMode = url.searchParams.get("general") === "true";
+  const chatId = url.searchParams.get("chatId")?.trim();
+  if (chatId && !/^[a-zA-Z0-9_-]{1,80}$/.test(chatId)) {
+    return NextResponse.json({ error: "Invalid chat ID." }, { status: 400 });
+  }
+  const baseStreamKey = `${computeActiveStreamKey(profile, mode)}${generalMode ? ":general" : ""}`;
+  const streamKey = chatId ? `${baseStreamKey}:chat:${chatId}` : baseStreamKey;
 
   const db = getDb();
   const rows = db
@@ -78,13 +104,16 @@ export async function POST(req: Request) {
   let body: {
     message?: string;
     history?: { role: "user" | "assistant"; content: string }[];
-    scope?: ChatScopeInput;
     preferredLang?: LanguageCode;
     language?: LanguageCode;
-    activeTopicId?: string;
+    listenText?: string;
     activeNoteContext?: string;
+    studentScopeContext?: string;
+    languageStyle?: ChatLanguageStyle;
     syllabusMode?: SyllabusMode;
+    chatId?: string;
     stream?: boolean;
+    generalMode?: boolean;
   };
 
   try {
@@ -94,13 +123,40 @@ export async function POST(req: Request) {
   }
 
   const message = (body.message || "").trim();
-  if (!message) {
+  const isListenRequest = body.listenText !== undefined;
+  const listenText = typeof body.listenText === "string" ? body.listenText.trim() : "";
+  if (isListenRequest && (!listenText || listenText.length > 4000)) {
+    return NextResponse.json(
+      { status: "error", error: "Listen text must contain between 1 and 4000 characters." },
+      { status: 400 }
+    );
+  }
+  if (!isListenRequest && !message) {
     return NextResponse.json({ status: "error", error: "Message is required." }, { status: 400 });
   }
 
   const profile = getProfileByUserId(userId);
   if (!profile) {
     return NextResponse.json({ status: "error", error: "Profile not found." }, { status: 404 });
+  }
+
+  const chatId = typeof body.chatId === "string" ? body.chatId.trim() : "";
+  if (body.chatId !== undefined && !/^[a-zA-Z0-9_-]{1,80}$/.test(chatId)) {
+    return NextResponse.json({ status: "error", error: "Invalid chat ID." }, { status: 400 });
+  }
+
+  const requestedLanguage = body.preferredLang ?? body.language ?? profile.preferredLanguage;
+  if (!isLanguageCode(requestedLanguage)) {
+    return NextResponse.json({ status: "error", error: "Unsupported chat language." }, { status: 400 });
+  }
+  const preferredLang = requestedLanguage;
+  const languageStyle = body.languageStyle || "native";
+  if (
+    !["native", "tenglish", "hinglish"].includes(languageStyle) ||
+    (languageStyle === "tenglish" && preferredLang !== "te") ||
+    (languageStyle === "hinglish" && preferredLang !== "hi")
+  ) {
+    return NextResponse.json({ status: "error", error: "Unsupported chat language style." }, { status: 400 });
   }
 
   const providers = getAvailableChatProviders();
@@ -116,8 +172,25 @@ export async function POST(req: Request) {
   }
 
   const syllabusMode: SyllabusMode = body.syllabusMode || "academic";
-  const preferredLang: LanguageCode = body.preferredLang || body.language || profile.preferredLanguage || "en";
-  const streamKey = computeActiveStreamKey(profile, syllabusMode);
+  const generalMode = body.generalMode === true;
+  if (isListenRequest) {
+    try {
+      const outcome = await runStreamingChatWithFallback({
+        providers,
+        systemInstruction: buildAudioExplanationInstruction(preferredLang),
+        turns: [{ role: "user", content: `Explain this answer:\n\n${listenText}` }],
+        signal: req.signal,
+        onDelta: () => {},
+      });
+      return NextResponse.json({ ok: true, text: outcome.text.trim() });
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : "Failed to generate audio explanation.";
+      return NextResponse.json({ status: "error", error: msg }, { status: 502 });
+    }
+  }
+
+  const baseStreamKey = `${computeActiveStreamKey(profile, syllabusMode)}${generalMode ? ":general" : ""}`;
+  const streamKey = chatId ? `${baseStreamKey}:chat:${chatId}` : baseStreamKey;
   const db = getDb();
 
   // Save user turn cleanly
@@ -129,7 +202,7 @@ export async function POST(req: Request) {
 
   // Use client-sent history when provided, else load recent turns from SQLite (isolated per user + stream)
   let historySource: unknown = body.history;
-  if (!Array.isArray(historySource) || historySource.length === 0) {
+  if (!Array.isArray(historySource)) {
     const dbHistory = db
       .prepare(
         `SELECT role, content FROM chat_messages
@@ -143,12 +216,12 @@ export async function POST(req: Request) {
   const prepared = await prepareChatContext({
     message,
     history: historySource,
-    profile,
-    scopeInput: body.scope,
-    syllabusMode,
+    scope: resolveSearchScope((key) => (key === "mode" ? syllabusMode : null), profile),
     preferredLang,
-    activeTopicId: body.activeTopicId,
     activeNoteContext: body.activeNoteContext,
+    studentScopeContext: body.studentScopeContext,
+    languageStyle,
+    generalMode,
   });
 
   const wantsStream = body.stream !== false;
@@ -177,10 +250,10 @@ export async function POST(req: Request) {
         streamKey,
         preferredLang,
         finalText,
-        prepared.matchedTopic?.topicId || null,
-        prepared.matchedTopic?.subjectId || null,
-        prepared.matchedTopic?.title || null,
-        prepared.scope.subject || prepared.scope.board || null
+        null,
+        null,
+        null,
+        null
       );
 
       const rows = db
@@ -237,10 +310,10 @@ export async function POST(req: Request) {
             streamKey,
             preferredLang,
             finalContent,
-            prepared.matchedTopic?.topicId || null,
-            prepared.matchedTopic?.subjectId || null,
-            prepared.matchedTopic?.title || null,
-            prepared.scope.subject || prepared.scope.board || null
+            null,
+            null,
+            null,
+            null
           );
         }
 
@@ -250,9 +323,9 @@ export async function POST(req: Request) {
           model: outcome.model,
           usedSyllabus: prepared.usedSyllabus,
           messageId: assistantMsgId,
-          suggestedTopicId: prepared.matchedTopic?.topicId || null,
-          suggestedSubjectId: prepared.matchedTopic?.subjectId || null,
-          suggestedTopicTitle: prepared.matchedTopic?.title || null,
+          suggestedTopicId: null,
+          suggestedSubjectId: null,
+          suggestedTopicTitle: null,
         });
       } catch (err) {
         if (!req.signal.aborted) {
@@ -286,10 +359,16 @@ export async function DELETE(req: Request) {
   const profile = getProfileByUserId(userId);
   const url = new URL(req.url);
   const mode = (url.searchParams.get("mode") as SyllabusMode) || "academic";
+  const generalMode = url.searchParams.get("general") === "true";
+  const chatId = url.searchParams.get("chatId")?.trim();
+  if (chatId && !/^[a-zA-Z0-9_-]{1,80}$/.test(chatId)) {
+    return NextResponse.json({ error: "Invalid chat ID." }, { status: 400 });
+  }
   const db = getDb();
 
   if (profile) {
-    const streamKey = computeActiveStreamKey(profile, mode);
+    const baseStreamKey = `${computeActiveStreamKey(profile, mode)}${generalMode ? ":general" : ""}`;
+    const streamKey = chatId ? `${baseStreamKey}:chat:${chatId}` : baseStreamKey;
     db.prepare("DELETE FROM chat_messages WHERE user_id = ? AND stream_key = ?").run(userId, streamKey);
   } else {
     db.prepare("DELETE FROM chat_messages WHERE user_id = ?").run(userId);

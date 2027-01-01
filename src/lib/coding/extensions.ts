@@ -104,9 +104,8 @@ export function ensureExtension(rawName: string, lang: CodingLanguageId): string
   }
   const currentExt = getExtensionFromFilename(trimmed);
   if (currentExt === expectedExt) return trimmed;
-  if (currentExt && EXT_TO_LANG[currentExt] === lang) return trimmed;
-  // Append expected language extension if missing or mismatched
-  return `${trimmed}${expectedExt}`;
+  const baseName = currentExt ? trimmed.slice(0, -currentExt.length) : trimmed;
+  return `${baseName || "untitled"}${expectedExt}`;
 }
 
 export function getProgramFilename(program: Pick<PracticeProgram, "language" | "title" | "code">): string {

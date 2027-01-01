@@ -51,6 +51,10 @@ function initializeSchema(db: DatabaseSync) {
       full_name TEXT NOT NULL,
       email TEXT NOT NULL DEFAULT '',
       mobile TEXT NOT NULL DEFAULT '',
+      roll_number TEXT NOT NULL DEFAULT '',
+      institution_name TEXT NOT NULL DEFAULT '',
+      course_branch TEXT NOT NULL DEFAULT '',
+      bio TEXT NOT NULL DEFAULT '',
       stream TEXT NOT NULL CHECK (stream IN ('school', 'inter', 'engineering')) DEFAULT 'engineering',
       school_board TEXT NOT NULL DEFAULT 'TS',
       school_class TEXT NOT NULL DEFAULT '10',
@@ -207,6 +211,18 @@ function initializeSchema(db: DatabaseSync) {
   }
   if (!cols.some((c) => c.name === "school_board")) {
     db.exec("ALTER TABLE student_profiles ADD COLUMN school_board TEXT NOT NULL DEFAULT 'TS';");
+  }
+  if (!cols.some((c) => c.name === "roll_number")) {
+    db.exec("ALTER TABLE student_profiles ADD COLUMN roll_number TEXT NOT NULL DEFAULT '';");
+  }
+  if (!cols.some((c) => c.name === "institution_name")) {
+    db.exec("ALTER TABLE student_profiles ADD COLUMN institution_name TEXT NOT NULL DEFAULT '';");
+  }
+  if (!cols.some((c) => c.name === "course_branch")) {
+    db.exec("ALTER TABLE student_profiles ADD COLUMN course_branch TEXT NOT NULL DEFAULT '';");
+  }
+  if (!cols.some((c) => c.name === "bio")) {
+    db.exec("ALTER TABLE student_profiles ADD COLUMN bio TEXT NOT NULL DEFAULT '';");
   }
   const chatCols = db.prepare("PRAGMA table_info(chat_messages)").all() as { name: string }[];
   if (!chatCols.some((c) => c.name === "detected_domain")) {

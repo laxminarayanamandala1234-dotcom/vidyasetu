@@ -11,5 +11,6 @@ export async function POST() {
 
   const response = NextResponse.json({ ok: true });
   response.cookies.delete(SESSION_COOKIE_NAME);
+  response.cookies.delete("sb-access-token");
   return response;
 }

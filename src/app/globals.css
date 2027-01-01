@@ -1,4 +1,5 @@
 @import "tailwindcss";
+@import "katex/dist/katex.min.css";
 
 :root {
   --vs-bg: #f8fafc;
@@ -10,15 +11,178 @@
   --vs-border: #e2e8f0;
 }
 
+html {
+  color-scheme: light;
+  max-width: 100%;
+  overflow-x: hidden;
+}
+
 body {
+  min-height: 100dvh;
+  max-width: 100%;
+  overflow-x: hidden;
   background-color: var(--vs-bg);
   color: var(--vs-ink);
   font-family: "Plus Jakarta Sans", "Segoe UI", system-ui, -apple-system, sans-serif;
   -webkit-font-smoothing: antialiased;
 }
 
+@supports (padding: env(safe-area-inset-bottom)) {
+  body {
+    padding-bottom: env(safe-area-inset-bottom);
+  }
+}
+
+@media (max-width: 639px) {
+  input:not([type="checkbox"]):not([type="radio"]),
+  textarea,
+  select {
+    font-size: 16px;
+  }
+
+  button {
+    min-height: 44px;
+  }
+
+  button[aria-label],
+  button[title] {
+    min-width: 44px;
+  }
+}
+
+html.dark {
+  color-scheme: dark;
+  --vs-bg: #0b1120;
+  --vs-surface: #111827;
+  --vs-ink: #f1f5f9;
+  --vs-muted: #aab6c8;
+  --vs-primary-soft: #24234a;
+  --vs-border: #334155;
+}
+
+html.dark body {
+  background-color: var(--vs-bg);
+  color: var(--vs-ink);
+}
+
+html.dark :where([class~="bg-white"], [class~="bg-white/95"]) {
+  background-color: #111827 !important;
+}
+
+html.dark :where([class~="bg-slate-50"], [class~="bg-slate-50/50"], [class~="bg-slate-50/60"], [class~="bg-slate-50/70"], [class~="bg-slate-50/80"]) {
+  background-color: #0f172a !important;
+}
+
+html.dark :where([class*="bg-slate-50/"], [class*="bg-slate-100/"]) {
+  background-color: #1e293b !important;
+}
+
+html.dark :where([class~="bg-slate-100"], [class~="bg-slate-100/70"], [class~="bg-slate-100/80"]) {
+  background-color: #1e293b !important;
+}
+
+html.dark :where([class~="bg-slate-200"], [class*="bg-slate-200/"], [class~="bg-slate-300"], [class~="bg-gray-200"], [class~="bg-zinc-200"]) {
+  background-color: #334155 !important;
+}
+
+html.dark :where([class~="bg-gray-50"], [class~="bg-gray-100"], [class~="bg-zinc-50"], [class~="bg-neutral-50"]) {
+  background-color: #111827 !important;
+}
+
+html.dark :where([class~="bg-indigo-50"], [class~="bg-indigo-100"], [class*="bg-indigo-50/"], [class*="bg-indigo-100/"], [class~="bg-blue-50"], [class~="bg-blue-100"], [class*="bg-blue-50/"], [class*="bg-blue-100/"], [class~="bg-sky-50"], [class~="bg-sky-100"], [class*="bg-sky-50/"], [class*="bg-sky-100/"]) {
+  background-color: #1e293b !important;
+}
+
+html.dark :where([class~="bg-violet-50"], [class~="bg-violet-100"], [class*="bg-violet-50/"], [class~="bg-purple-50"], [class~="bg-purple-100"], [class*="bg-purple-50/"], [class~="bg-fuchsia-50"], [class~="bg-pink-50"]) {
+  background-color: #2a2341 !important;
+}
+
+html.dark :where([class~="bg-emerald-50"], [class~="bg-emerald-100"], [class*="bg-emerald-50/"], [class*="bg-emerald-100/"], [class~="bg-green-50"], [class~="bg-green-100"], [class*="bg-green-50/"]) {
+  background-color: #12332c !important;
+}
+
+html.dark :where([class~="bg-amber-50"], [class~="bg-amber-100"], [class*="bg-amber-50/"], [class~="bg-yellow-50"], [class~="bg-yellow-100"], [class*="bg-yellow-50/"]) {
+  background-color: #3a2c17 !important;
+}
+
+html.dark :where([class~="bg-rose-50"], [class~="bg-rose-100"], [class*="bg-rose-50/"], [class~="bg-red-50"], [class~="bg-red-100"], [class*="bg-red-50/"]) {
+  background-color: #3b202a !important;
+}
+
+html.dark :where([class~="text-slate-500"], [class~="text-gray-500"], [class~="text-zinc-500"]) {
+  color: #aab6c8 !important;
+}
+
+html.dark :where([class~="text-slate-600"], [class~="text-gray-600"], [class~="text-zinc-600"]) {
+  color: #cbd5e1 !important;
+}
+
+html.dark :where([class~="text-slate-700"], [class~="text-slate-800"], [class~="text-slate-900"], [class~="text-slate-950"], [class~="text-gray-700"], [class~="text-gray-800"], [class~="text-gray-900"], [class~="text-zinc-700"], [class~="text-zinc-800"], [class~="text-zinc-900"]) {
+  color: #e2e8f0 !important;
+}
+
+html.dark :where([class~="text-indigo-500"], [class~="text-indigo-600"], [class~="text-indigo-700"], [class~="text-indigo-800"], [class~="text-indigo-900"], [class~="text-indigo-950"], [class~="text-blue-500"], [class~="text-blue-600"], [class~="text-blue-700"], [class~="text-blue-800"], [class~="text-blue-900"], [class~="text-sky-500"], [class~="text-sky-600"], [class~="text-sky-700"], [class~="text-sky-800"], [class~="text-sky-900"]) {
+  color: #c7d2fe !important;
+}
+
+html.dark :where([class~="text-emerald-500"], [class~="text-emerald-600"], [class~="text-emerald-700"], [class~="text-emerald-800"], [class~="text-emerald-900"], [class~="text-emerald-950"], [class~="text-green-500"], [class~="text-green-600"], [class~="text-green-700"], [class~="text-green-800"], [class~="text-green-900"], [class~="text-green-950"]) {
+  color: #a7f3d0 !important;
+}
+
+html.dark :where([class~="text-amber-500"], [class~="text-amber-600"], [class~="text-amber-700"], [class~="text-amber-800"], [class~="text-amber-900"], [class~="text-amber-950"], [class~="text-yellow-500"], [class~="text-yellow-600"], [class~="text-yellow-700"], [class~="text-yellow-800"], [class~="text-yellow-900"], [class~="text-yellow-950"]) {
+  color: #fde68a !important;
+}
+
+html.dark :where([class~="text-rose-500"], [class~="text-rose-600"], [class~="text-rose-700"], [class~="text-rose-800"], [class~="text-rose-900"], [class~="text-rose-950"], [class~="text-red-500"], [class~="text-red-600"], [class~="text-red-700"], [class~="text-red-800"], [class~="text-red-900"], [class~="text-red-950"]) {
+  color: #fecdd3 !important;
+}
+
+html.dark :where([class~="text-violet-500"], [class~="text-violet-600"], [class~="text-violet-700"], [class~="text-violet-800"], [class~="text-violet-900"], [class~="text-purple-500"], [class~="text-purple-600"], [class~="text-purple-700"], [class~="text-purple-800"], [class~="text-purple-900"]) {
+  color: #ddd6fe !important;
+}
+
+html.dark :where([class~="border-slate-100"], [class~="border-slate-200"], [class~="border-slate-300"], [class~="border-gray-100"], [class~="border-gray-200"], [class~="border-gray-300"], [class~="border-zinc-200"]) {
+  border-color: #334155 !important;
+}
+
+html.dark :where([class~="border-indigo-50"], [class~="border-indigo-100"], [class~="border-indigo-200"], [class~="border-indigo-300"], [class~="border-blue-100"], [class~="border-blue-200"], [class~="border-emerald-100"], [class~="border-emerald-200"], [class~="border-amber-100"], [class~="border-amber-200"], [class~="border-rose-100"], [class~="border-rose-200"]) {
+  border-color: #475569 !important;
+}
+
+html.dark :where(input:not([type="checkbox"]):not([type="radio"]), textarea, select) {
+  background-color: #111827;
+  color: #e2e8f0;
+  border-color: #475569;
+}
+
+html.dark :where(input, textarea)::placeholder {
+  color: #94a3b8;
+}
+
+html.dark :where([class~="hover:bg-slate-50"], [class~="hover:bg-slate-100"], [class~="hover:bg-slate-200"]):hover {
+  background-color: #334155 !important;
+}
+
+html.dark :where([class~="bg-white"]):hover {
+  background-color: #1e293b !important;
+}
+
+html.theme-transition body,
+html.theme-transition body * {
+  transition-property: color, background-color, border-color, fill, stroke;
+  transition-duration: 180ms;
+}
+
 code,
 pre,
 .font-mono {
   font-family: "JetBrains Mono", "Cascadia Code", Consolas, monospace;
+}
+
+.markdown-math .katex-display {
+  max-width: 100%;
+  margin: 0.6em 0;
+  overflow-x: auto;
+  overflow-y: hidden;
+  padding: 0.15em 0;
 }
