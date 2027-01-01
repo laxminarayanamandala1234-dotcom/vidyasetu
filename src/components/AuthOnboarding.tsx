@@ -9,9 +9,7 @@ import {
   EyeOff,
   GraduationCap,
   KeyRound,
-  LockKeyhole,
   Mail,
-  ShieldCheck,
   UserRound,
   UsersRound,
 } from "lucide-react";
@@ -43,18 +41,14 @@ const inputClass =
 function RegistrationCard({
   title,
   icon: Icon,
-  unlocked,
   children,
 }: {
   title: string;
   icon: React.ComponentType<{ className?: string }>;
-  unlocked: boolean;
   children: React.ReactNode;
 }) {
   return (
-    <section
-      className="relative min-w-0 rounded-2xl border border-white/80 bg-white p-4 shadow-xl shadow-slate-900/5 sm:p-6"
-    >
+    <section className="min-w-0 rounded-2xl border border-white/40 bg-white/95 p-4 text-slate-900 shadow-2xl backdrop-blur-md sm:p-6">
       <header className="mb-4 flex min-h-9 flex-wrap items-center justify-between gap-2 border-b border-slate-100 pb-3">
         <h2 className="flex items-center gap-2 text-xs font-extrabold tracking-[0.12em] text-slate-800">
           <span className="rounded-lg bg-indigo-50 p-2 text-indigo-700">
@@ -62,16 +56,8 @@ function RegistrationCard({
           </span>
           {title}
         </h2>
-        {!unlocked && (
-          <span className="inline-flex items-center gap-1 rounded-full bg-slate-100 px-2.5 py-1 text-[10px] font-semibold text-slate-500">
-            <LockKeyhole className="h-3 w-3" />
-            Verify Email OTP to unlock
-          </span>
-        )}
       </header>
-      <fieldset disabled={!unlocked} className={!unlocked ? "opacity-55" : ""}>
-        {children}
-      </fieldset>
+      {children}
     </section>
   );
 }
@@ -92,6 +78,7 @@ export function AuthOnboarding({ existingProfile, onComplete }: AuthOnboardingPr
   const [resendTimer, setResendTimer] = useState(0);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [currentStep, setCurrentStep] = useState(1);
 
   const [fullName, setFullName] = useState(existingProfile?.fullName || "");
   const [dateOfBirth, setDateOfBirth] = useState(existingProfile?.dateOfBirth || "");
@@ -236,6 +223,7 @@ export function AuthOnboarding({ existingProfile, onComplete }: AuthOnboardingPr
       setEngSemester(profile.engSemester || "1");
       setEngBranch(profile.engBranch || "CSE");
       setCourseGroupClass(courseValue(profile));
+      setCurrentStep(1);
       setEmailVerified(true);
     } catch {
       setError("Verification failed. Check your connection and try again.");
@@ -251,6 +239,7 @@ export function AuthOnboarding({ existingProfile, onComplete }: AuthOnboardingPr
       else await handleRequestOtp();
       return;
     }
+    if (currentStep !== 4) return;
 
     setError(null);
     const courseBranch =
@@ -320,47 +309,86 @@ export function AuthOnboarding({ existingProfile, onComplete }: AuthOnboardingPr
         : ["1", "2", "3", "4"];
   const currentYear = stream === "school" ? schoolClass : stream === "inter" ? interYear : engYear;
   const passwordRequired = !existingProfile?.onboardingCompleted;
-  const registrationUnlocked = emailVerified;
+  const canContinue =
+    currentStep === 1
+      ? Boolean(fullName.trim() && dateOfBirth && gender)
+      : currentStep === 2
+        ? Boolean(guardianName.trim() && guardianContact.trim())
+        : currentStep === 3
+          ? Boolean(institutionName.trim() && courseGroupClass && currentYear && (stream !== "engineering" || engSemester))
+          : false;
+  const stepLabels = [
+    "Personal Information",
+    "Guardian Information",
+    "Academic Information",
+    "Account Security",
+  ];
 
   return (
-    <main className="relative isolate min-h-dvh w-full overflow-x-hidden bg-gradient-to-br from-sky-100 via-indigo-50 to-orange-50 px-3 py-6 sm:px-6 sm:py-9">
-      <div aria-hidden="true" className="pointer-events-none absolute inset-0 -z-10 overflow-hidden">
-        <div className="absolute -left-28 -top-28 h-80 w-80 rounded-full bg-sky-300/30 blur-3xl" />
-        <div className="absolute -right-24 top-24 h-96 w-96 rounded-full bg-orange-200/35 blur-3xl" />
-        <div className="absolute inset-0 bg-[radial-gradient(circle_at_1px_1px,rgba(71,85,105,0.08)_1px,transparent_0)] bg-[size:24px_24px]" />
-        <svg viewBox="0 0 1440 260" preserveAspectRatio="none" className="absolute inset-x-0 bottom-0 h-36 w-full opacity-20 sm:h-52">
-          <path d="M0 260h1440V138l-84 32v-48l-88 48V90l-105 62V52h-22v100l-80-40v58l-91-42v74l-105-55v-32h-32v32l-105 55v-74l-91 42v-58l-80 40V52h-22v100l-105-62v80l-88-48v48L0 138z" fill="#475569" />
-          <path d="M557 260V84h326v176M600 119h52v42h-52zm92 0h52v42h-52zm92 0h52v42h-52zM600 184h52v42h-52zm92 0h52v42h-52zm92 0h52v42h-52z" fill="#fff" />
-        </svg>
+    <main className="registration-light relative isolate min-h-dvh w-full overflow-x-hidden">
+      <div aria-hidden="true" className="pointer-events-none fixed inset-0 -z-10 overflow-hidden">
+        <div className="absolute inset-0 scale-105 bg-[url('/registration-banner.png')] bg-cover bg-center bg-no-repeat blur-md" />
+        <div className="absolute inset-0 bg-amber-500/10 mix-blend-soft-light" />
+        <div className="absolute inset-0 bg-gradient-to-b from-slate-900/55 via-slate-900/45 to-slate-950/70" />
       </div>
 
-      <div className="mx-auto w-full max-w-7xl">
-        <header className="mb-6 flex flex-col items-center gap-3 text-center sm:mb-8">
-          <div className="inline-flex items-center gap-2 rounded-full border border-white/80 bg-white/75 px-4 py-2 shadow-sm backdrop-blur">
-            <Image src="/vidyasetu-icon.svg" alt="" width={36} height={36} priority />
-            <span className="text-lg font-extrabold tracking-tight text-slate-900">
-              Vidya<span className="text-indigo-600">Setu</span>
-            </span>
-          </div>
-          <div>
-            <h1 className="text-2xl font-black tracking-[0.12em] text-slate-900 sm:text-3xl">
-              STUDENT REGISTRATION
-            </h1>
-            <p className="mt-2 text-sm font-medium text-slate-600 sm:text-base">
-              Dream • Learn • Achieve — Your Journey to Success Begins Here
+      <div className="relative h-36 w-full overflow-hidden sm:h-48 lg:h-56">
+        <Image
+          src="/registration-banner.png"
+          alt="VidyaSetu student registration — Dream, Learn, Achieve"
+          fill
+          priority
+          sizes="100vw"
+          className="object-cover object-center"
+        />
+        <div aria-hidden="true" className="absolute inset-0 bg-gradient-to-b from-transparent via-slate-950/5 to-slate-950/35" />
+      </div>
+
+      <div className="mx-auto w-full max-w-xl px-4 py-6 sm:px-6 sm:py-8">
+        {emailVerified && (
+          <nav aria-label="Registration progress" className="mb-5 rounded-2xl border border-slate-200 bg-white/90 px-3 py-4 shadow-sm sm:px-5">
+            <div
+              role="progressbar"
+              aria-valuemin={1}
+              aria-valuemax={4}
+              aria-valuenow={currentStep}
+              aria-valuetext={`Step ${currentStep} of 4: ${stepLabels[currentStep - 1]}`}
+              className="grid grid-cols-4 gap-2"
+            >
+              {stepLabels.map((label, index) => (
+                <span
+                  key={label}
+                  aria-hidden="true"
+                  className={`h-1.5 rounded-full ${currentStep >= index + 1 ? "bg-indigo-600" : "bg-slate-200"}`}
+                />
+              ))}
+            </div>
+            <ol className="mt-3 grid grid-cols-4 gap-1">
+              {stepLabels.map((label, index) => (
+                <li
+                  key={label}
+                  aria-current={currentStep === index + 1 ? "step" : undefined}
+                  className={`min-w-0 text-center text-[9px] font-semibold leading-tight sm:text-[11px] ${
+                    currentStep === index + 1 ? "text-indigo-700" : "text-slate-500"
+                  }`}
+                >
+                  <span className="sm:hidden">Step {index + 1}</span>
+                  <span className="hidden sm:inline">{label}</span>
+                </li>
+              ))}
+            </ol>
+            <p className="mt-2 text-center text-xs font-semibold text-indigo-700 sm:hidden">
+              {stepLabels[currentStep - 1]}
             </p>
-          </div>
-          <div className="inline-flex items-center gap-1.5 text-xs font-semibold text-indigo-800">
-            <ShieldCheck className="h-4 w-4" />
-            Secure email verification
-          </div>
-        </header>
+          </nav>
+        )}
 
         <form
           onSubmit={(event) => void handleSaveOnboarding(event)}
-          className="grid min-w-0 grid-cols-1 items-stretch gap-4 md:grid-cols-2 md:gap-5"
+          className="min-w-0"
         >
-          <RegistrationCard title="PERSONAL INFORMATION" icon={UserRound} unlocked>
+          {(!emailVerified || currentStep === 1) && (
+          <RegistrationCard title={emailVerified ? "Personal Information" : "Verify Email"} icon={emailVerified ? UserRound : Mail}>
             <div className="space-y-4">
               <div>
                 <label htmlFor="registration-email" className="text-xs font-bold text-slate-700">Email Address</label>
@@ -504,12 +532,24 @@ export function AuthOnboarding({ existingProfile, onComplete }: AuthOnboardingPr
                       </select>
                     </div>
                   </div>
+                  <button
+                    type="button"
+                    disabled={!canContinue}
+                    onClick={() => {
+                      setError(null);
+                      setCurrentStep(2);
+                    }}
+                    className="inline-flex min-h-12 w-full items-center justify-center rounded-xl bg-indigo-600 px-4 text-sm font-bold text-white shadow-lg shadow-indigo-600/20 transition hover:bg-indigo-700 disabled:cursor-not-allowed disabled:opacity-50"
+                  >
+                    Next: Guardian Info
+                  </button>
                 </>
               )}
             </div>
           </RegistrationCard>
+          )}
 
-          <RegistrationCard title="GUARDIAN INFORMATION" icon={UsersRound} unlocked={registrationUnlocked}>
+          {emailVerified && currentStep === 2 && <RegistrationCard title="Guardian Information" icon={UsersRound}>
             <div className="grid gap-3">
               <div>
                 <label htmlFor="guardian-name" className="text-xs font-bold text-slate-700">Parent / Guardian Name</label>
@@ -540,10 +580,34 @@ export function AuthOnboarding({ existingProfile, onComplete }: AuthOnboardingPr
               <p className="text-[11px] leading-relaxed text-slate-500">
                 Used only as the guardian contact on your student profile; it is not used for OTP login.
               </p>
+              <div className="flex flex-col-reverse gap-3 pt-1 sm:flex-row sm:justify-between">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setError(null);
+                    setCurrentStep(1);
+                  }}
+                  className="min-h-11 rounded-xl border border-slate-300 px-4 text-sm font-bold text-slate-700 transition hover:bg-slate-50"
+                >
+                  Back
+                </button>
+                <button
+                  type="button"
+                  disabled={!canContinue}
+                  onClick={() => {
+                    setError(null);
+                    setCurrentStep(3);
+                  }}
+                  className="min-h-11 rounded-xl bg-indigo-600 px-4 text-sm font-bold text-white transition hover:bg-indigo-700 disabled:cursor-not-allowed disabled:opacity-50"
+                >
+                  Next: Academic Info
+                </button>
+              </div>
             </div>
           </RegistrationCard>
+          }
 
-          <RegistrationCard title="ACADEMIC INFORMATION" icon={GraduationCap} unlocked={registrationUnlocked}>
+          {emailVerified && currentStep === 3 && <RegistrationCard title="Academic Information" icon={GraduationCap}>
             <div className="grid gap-3 sm:grid-cols-2">
               <div>
                 <label htmlFor="education-level" className="text-xs font-bold text-slate-700">Education Level</label>
@@ -698,9 +762,33 @@ export function AuthOnboarding({ existingProfile, onComplete }: AuthOnboardingPr
                 </select>
               </div>
             </div>
+            <div className="mt-5 flex flex-col-reverse gap-3 sm:flex-row sm:justify-between">
+              <button
+                type="button"
+                onClick={() => {
+                  setError(null);
+                  setCurrentStep(2);
+                }}
+                className="min-h-11 rounded-xl border border-slate-300 px-4 text-sm font-bold text-slate-700 transition hover:bg-slate-50"
+              >
+                Back
+              </button>
+              <button
+                type="button"
+                disabled={!canContinue}
+                onClick={() => {
+                  setError(null);
+                  setCurrentStep(4);
+                }}
+                className="min-h-11 rounded-xl bg-indigo-600 px-4 text-sm font-bold text-white transition hover:bg-indigo-700 disabled:cursor-not-allowed disabled:opacity-50"
+              >
+                Next: Account Security
+              </button>
+            </div>
           </RegistrationCard>
+          }
 
-          <RegistrationCard title="ACCOUNT SECURITY" icon={KeyRound} unlocked={registrationUnlocked}>
+          {emailVerified && currentStep === 4 && <RegistrationCard title="Account Security" icon={KeyRound}>
             <div className="space-y-3">
               <div>
                 <label htmlFor="account-username" className="text-xs font-bold text-slate-700">Create Username</label>
@@ -768,27 +856,40 @@ export function AuthOnboarding({ existingProfile, onComplete }: AuthOnboardingPr
                   <span>I agree to the Terms &amp; Conditions and Privacy Policy.</span>
                 </label>
               </div>
-              <button
-                type="submit"
-                disabled={!registrationUnlocked || loading}
-                className="inline-flex min-h-12 w-full items-center justify-center gap-2 rounded-xl bg-gradient-to-r from-blue-600 via-indigo-600 to-orange-500 px-4 text-sm font-extrabold text-white shadow-lg shadow-indigo-900/15 transition hover:brightness-105 disabled:cursor-not-allowed disabled:opacity-50"
-              >
-                {loading ? (
-                  "Saving your registration..."
-                ) : (
-                  <>Save &amp; Complete Registration <BookOpen className="h-4 w-4" /></>
-                )}
-              </button>
+              <div className="flex flex-col-reverse gap-3 pt-1 sm:flex-row sm:justify-between">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setError(null);
+                    setCurrentStep(3);
+                  }}
+                  className="min-h-11 rounded-xl border border-slate-300 px-4 text-sm font-bold text-slate-700 transition hover:bg-slate-50"
+                >
+                  Back
+                </button>
+                <button
+                  type="submit"
+                  disabled={loading}
+                  className="inline-flex min-h-12 items-center justify-center gap-2 rounded-xl bg-gradient-to-r from-blue-600 via-indigo-600 to-orange-500 px-4 text-sm font-extrabold text-white shadow-lg shadow-indigo-900/15 transition hover:brightness-105 disabled:cursor-not-allowed disabled:opacity-50 sm:flex-1"
+                >
+                  {loading ? (
+                    "Saving your registration..."
+                  ) : (
+                    <>Save &amp; Complete Registration <BookOpen className="h-4 w-4" /></>
+                  )}
+                </button>
+              </div>
             </div>
           </RegistrationCard>
+          }
         </form>
 
         {error && (
-          <div role="alert" className="mx-auto mt-4 max-w-3xl rounded-xl border border-rose-200 bg-white px-4 py-3 text-sm font-medium text-rose-700 shadow-sm">
+          <div role="alert" className="mx-auto mt-4 max-w-xl rounded-xl border border-rose-200 bg-white px-4 py-3 text-sm font-medium text-rose-700 shadow-sm">
             {error}
           </div>
         )}
-        <footer className="mt-6 text-center text-xs font-medium text-slate-500">
+        <footer className="mt-6 text-center text-xs font-medium text-slate-200">
           <GraduationCap className="mr-1 inline h-4 w-4 text-indigo-600" />
           A brighter learning journey starts here.
         </footer>

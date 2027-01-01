@@ -167,6 +167,123 @@ html.dark :where([class~="bg-white"]):hover {
   background-color: #1e293b !important;
 }
 
+html.dark .registration-light {
+  color-scheme: light;
+  color: #0f172a;
+  background-color: transparent;
+}
+
+html.dark .registration-light :where([class~="bg-white"]) {
+  background-color: #ffffff !important;
+}
+
+html.dark .registration-light :where([class~="bg-white/95"]) {
+  background-color: rgb(255 255 255 / 95%) !important;
+}
+
+html.dark .registration-light :where([class~="bg-white/90"]) {
+  background-color: rgb(255 255 255 / 90%) !important;
+}
+
+html.dark .registration-light :where(
+  [class~="bg-slate-50"],
+  [class~="bg-slate-100"],
+  [class~="bg-slate-100/70"],
+  [class~="bg-slate-100/80"],
+  [class*="bg-slate-50/"],
+  [class*="bg-slate-100/"]
+) {
+  background-color: #f1f5f9 !important;
+}
+
+html.dark .registration-light :where(
+  [class~="bg-indigo-50"],
+  [class~="bg-indigo-100"],
+  [class*="bg-indigo-50/"],
+  [class*="bg-indigo-100/"]
+) {
+  background-color: #eef2ff !important;
+}
+
+html.dark .registration-light :where(
+  [class~="bg-emerald-50"],
+  [class~="bg-emerald-100"],
+  [class*="bg-emerald-50/"],
+  [class*="bg-emerald-100/"]
+) {
+  background-color: #ecfdf5 !important;
+}
+
+html.dark .registration-light :where(
+  [class~="bg-amber-50"],
+  [class~="bg-amber-100"],
+  [class*="bg-amber-50/"]
+) {
+  background-color: #fffbeb !important;
+}
+
+html.dark .registration-light :where(
+  [class~="text-slate-900"],
+  [class~="text-slate-800"],
+  [class~="text-slate-700"]
+) {
+  color: #0f172a !important;
+}
+
+html.dark .registration-light :where([class~="text-slate-600"]) {
+  color: #475569 !important;
+}
+
+html.dark .registration-light :where([class~="text-slate-500"], [class~="text-slate-400"]) {
+  color: #64748b !important;
+}
+
+html.dark .registration-light :where(
+  [class~="text-indigo-600"],
+  [class~="text-indigo-700"],
+  [class~="text-indigo-800"],
+  [class~="text-indigo-900"]
+) {
+  color: #4338ca !important;
+}
+
+html.dark .registration-light :where([class~="text-emerald-800"], [class~="text-emerald-900"]) {
+  color: #065f46 !important;
+}
+
+html.dark .registration-light :where([class~="text-amber-900"]) {
+  color: #78350f !important;
+}
+
+html.dark .registration-light :where([class~="text-rose-700"]) {
+  color: #be123c !important;
+}
+
+html.dark .registration-light :where(
+  [class~="border-slate-100"],
+  [class~="border-slate-200"],
+  [class~="border-slate-300"],
+  [class~="border-indigo-100"],
+  [class~="border-emerald-200"],
+  [class~="border-rose-200"]
+) {
+  border-color: #e2e8f0 !important;
+}
+
+html.dark .registration-light :where(input:not([type="checkbox"]):not([type="radio"]), textarea, select) {
+  background-color: #ffffff !important;
+  color: #0f172a !important;
+  border-color: #cbd5e1 !important;
+}
+
+html.dark .registration-light :where(input, textarea)::placeholder {
+  color: #94a3b8 !important;
+}
+
+html.dark .registration-light :where([class~="hover:bg-slate-50"]):hover {
+  background-color: #f8fafc !important;
+}
+
 html.theme-transition body,
 html.theme-transition body * {
   transition-property: color, background-color, border-color, fill, stroke;
