@@ -10,13 +10,27 @@ interface BackOverlayEntry {
 const overlays: BackOverlayEntry[] = [];
 let listenerAttached = false;
 let pendingProgrammaticPops = 0;
+let lastOverlayPopAt = 0;
 
 function handlePopState() {
   if (pendingProgrammaticPops > 0) {
     pendingProgrammaticPops -= 1;
+    lastOverlayPopAt = performance.now();
     return;
   }
-  overlays[overlays.length - 1]?.close();
+  const top = overlays[overlays.length - 1];
+  if (top) {
+    lastOverlayPopAt = performance.now();
+    top.close();
+  }
+}
+
+export function hasActiveBackOverlay(): boolean {
+  return overlays.length > 0;
+}
+
+export function isOverlayPopActive(): boolean {
+  return pendingProgrammaticPops > 0 || (lastOverlayPopAt > 0 && performance.now() - lastOverlayPopAt < 150);
 }
 
 export function useBackOverlay(open: boolean, onBack: () => void): void {
@@ -31,7 +45,7 @@ export function useBackOverlay(open: boolean, onBack: () => void): void {
       window.clearTimeout(cleanupTimerRef.current);
       cleanupTimerRef.current = null;
       if (cleanupPopPendingRef.current) {
-        pendingProgrammaticPops -= 1;
+        pendingProgrammaticPops = Math.max(0, pendingProgrammaticPops - 1);
         cleanupPopPendingRef.current = false;
       }
     }
@@ -39,7 +53,7 @@ export function useBackOverlay(open: boolean, onBack: () => void): void {
     const entry: BackOverlayEntry = { id, close: () => closeRef.current() };
     overlays.push(entry);
     window.history.pushState(
-      { ...(window.history.state || {}), __vidyasetuBackOverlay: id },
+      { ...(window.history.state || {}), __vidyasetuBackOverlay: id, __vidyasetuGuard: false },
       ""
     );
     if (!listenerAttached) {
@@ -56,7 +70,11 @@ export function useBackOverlay(open: boolean, onBack: () => void): void {
         cleanupTimerRef.current = window.setTimeout(() => {
           cleanupTimerRef.current = null;
           cleanupPopPendingRef.current = false;
-          window.history.back();
+          if (window.history.state?.__vidyasetuBackOverlay === id) {
+            window.history.back();
+          } else {
+            pendingProgrammaticPops = Math.max(0, pendingProgrammaticPops - 1);
+          }
         }, 0);
       }
     };

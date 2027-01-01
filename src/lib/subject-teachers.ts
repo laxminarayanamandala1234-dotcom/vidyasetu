@@ -19,14 +19,36 @@ export type TeacherPersonaId =
 export interface SubjectTeacherOption {
   id: SubjectTeacherId;
   color: string;
+  gender: "male" | "female";
 }
 
 export const SUBJECT_TEACHERS: SubjectTeacherOption[] = [
-  { id: "default", color: "#4f46e5" },
-  { id: "maths", color: "#0f766e" },
-  { id: "english", color: "#c2410c" },
-  { id: "physics", color: "#7c3aed" },
+  { id: "default", color: "#4f46e5", gender: "male" },
+  { id: "maths", color: "#0f766e", gender: "female" },
+  { id: "english", color: "#c2410c", gender: "female" },
+  { id: "physics", color: "#7c3aed", gender: "male" },
 ];
+
+export const TEACHER_PERSONA_GENDERS: Record<TeacherPersonaId, "male" | "female"> = {
+  // Active portraits on disk:
+  default: "male",        // smiling blue-suit boy anime
+  maths: "female",        // chalk-holding girl anime
+  english: "female",      // beige-blazer glasses girl anime
+  physics: "male",        // serious grey-suit boy anime
+  invigilator: "male",    // currently matches grey-suit boy portrait (invigilator.png / teacher.png)
+  // Optional future personas:
+  chemistry: "female",
+  biology: "male",
+  social: "female",
+  aptitude: "male",
+  "cs-lab": "female",
+  "physics-lab": "male",
+  "chemistry-lab": "female",
+  "bio-lab": "male",
+  "ece-lab": "female",
+  "elcs-lab": "male",
+  "workshop-lab": "female",
+};
 
 export const AVAILABLE_TEACHER_ASSETS: Partial<Record<TeacherPersonaId, string>> = {
   default: "/teachers/default.png",

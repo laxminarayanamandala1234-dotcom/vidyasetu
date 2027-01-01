@@ -3,6 +3,7 @@
 import { useState } from "react";
 import { Video } from "lucide-react";
 import { AITeacherWhiteboard } from "@/components/AITeacherWhiteboard";
+import { unlockSpeechSynthesis } from "@/lib/teacher-voices";
 import type { LanguageCode } from "@/lib/types";
 
 interface VideoExplanationButtonProps {
@@ -30,7 +31,10 @@ export function VideoExplanationButton({
     <>
       <button
         type="button"
-        onClick={() => setOpen(true)}
+        onClick={() => {
+          unlockSpeechSynthesis();
+          setOpen(true);
+        }}
         className="inline-flex min-h-11 items-center gap-1.5 rounded-lg border border-indigo-200 bg-indigo-50 px-3 py-2 text-xs font-bold text-indigo-800 hover:bg-indigo-100"
       >
         <Video className="h-4 w-4" /> {label}

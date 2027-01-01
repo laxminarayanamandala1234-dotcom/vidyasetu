@@ -5,7 +5,12 @@ import Image from "next/image";
 import { Volume2, VolumeX } from "lucide-react";
 import { BCP47_BY_LANG } from "@/lib/useVoiceInput";
 import { INVIGILATOR_PORTRAIT_PATH, VIDYASETU_LOGO_PATH } from "@/lib/subject-teachers";
-import { TEACHER_VOICE_PROFILES, resolveTeacherVoice, useAvailableTeacherVoices } from "@/lib/teacher-voices";
+import {
+  TEACHER_VOICE_PROFILES,
+  resolveTeacherVoiceDetailed,
+  unlockSpeechSynthesis,
+  useAvailableTeacherVoices,
+} from "@/lib/teacher-voices";
 import type { LanguageCode } from "@/lib/types";
 
 export type InvigilatorState =
@@ -123,25 +128,41 @@ export function ExamInvigilator({
   const voices = useAvailableTeacherVoices();
   const profile = TEACHER_VOICE_PROFILES.invigilator;
   const locale = BCP47_BY_LANG[language];
-  const voice = useMemo(() => resolveTeacherVoice(profile, locale, voices), [profile, locale, voices]);
+  const resolvedVoice = useMemo(
+    () => resolveTeacherVoiceDetailed(profile, locale, voices),
+    [profile, locale, voices]
+  );
+  const voice = resolvedVoice.voice;
   const copy = INVIGILATOR_COPY[language];
 
   useEffect(() => {
-    if (!voiceAnnouncements || !("speechSynthesis" in window)) return;
+    if (!voiceAnnouncements || typeof window === "undefined" || !("speechSynthesis" in window)) return;
     if (!voice) {
       setVoiceUnavailable(true);
       return;
     }
     setVoiceUnavailable(false);
-    const utterance = new SpeechSynthesisUtterance(announcement?.text || copy[state]);
-    utterance.lang = locale;
-    utterance.voice = voice;
-    utterance.pitch = profile.pitch;
-    utterance.rate = profile.rate;
-    window.speechSynthesis.cancel();
-    window.speechSynthesis.speak(utterance);
-    return () => window.speechSynthesis.cancel();
-  }, [announcement?.id, announcement?.text, copy, locale, profile, state, voice, voiceAnnouncements]);
+    const synthesis = window.speechSynthesis;
+    synthesis.cancel();
+    const timer = window.setTimeout(() => {
+      try {
+        synthesis.resume();
+        const utterance = new SpeechSynthesisUtterance(announcement?.text || copy[state]);
+        utterance.lang = voice.lang || locale;
+        utterance.voice = voice;
+        utterance.pitch = resolvedVoice.pitch;
+        utterance.rate = resolvedVoice.rate;
+        utterance.volume = 1;
+        synthesis.speak(utterance);
+      } catch {
+        // Ignore transient mobile speech errors
+      }
+    }, 100);
+    return () => {
+      window.clearTimeout(timer);
+      synthesis.cancel();
+    };
+  }, [announcement?.id, announcement?.text, copy, locale, resolvedVoice.pitch, resolvedVoice.rate, state, voice, voiceAnnouncements]);
 
   useEffect(() => () => {
     if ("speechSynthesis" in window) window.speechSynthesis.cancel();
@@ -199,7 +220,10 @@ export function ExamInvigilator({
       <div className={`${expanded ? "mt-2 flex" : "hidden"} items-center justify-between gap-2 sm:mt-3 sm:flex`}>
         <button
           type="button"
-          onClick={() => setVoiceAnnouncements((enabled) => !enabled)}
+          onClick={() => {
+            unlockSpeechSynthesis();
+            setVoiceAnnouncements((enabled) => !enabled);
+          }}
           aria-pressed={voiceAnnouncements}
           aria-label={voiceAnnouncements ? copy.voiceOn : copy.voiceOff}
           className="inline-flex min-h-10 items-center gap-1.5 rounded-lg border border-slate-200 px-2.5 text-[10px] font-semibold text-slate-700 sm:mx-auto sm:text-xs"

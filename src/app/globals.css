@@ -109,19 +109,19 @@ body {
     transform: rotate(0);
   }
 
-  @keyframes teacher-portrait-listening {
-    0%,
-    100% {
-      transform: rotate(0);
-    }
+  50% {
+    transform: rotate(-1.5deg);
+  }
+}
 
-    50% {
-      transform: rotate(-1deg);
-    }
+@keyframes teacher-portrait-listening {
+  0%,
+  100% {
+    transform: rotate(0);
   }
 
   50% {
-    transform: rotate(-1.5deg);
+    transform: rotate(-1deg);
   }
 }
 
@@ -431,4 +431,155 @@ pre,
   overflow-x: auto;
   overflow-y: hidden;
   padding: 0.15em 0;
+}
+
+/* Explicit high-contrast deep blackboard — immune to light/dark theme overrides */
+.vidyasetu-chalkboard,
+html.dark .vidyasetu-chalkboard {
+  background-color: #0d231a !important;
+  background-image: none !important;
+  border: 6px solid #6b4f35 !important;
+  box-shadow:
+    inset 0 0 0 1px #1e4233,
+    0 8px 24px rgba(0, 0, 0, 0.28) !important;
+  color: #f8fafc !important;
+  backdrop-filter: none !important;
+  -webkit-backdrop-filter: none !important;
+}
+
+.vidyasetu-chalkboard *,
+html.dark .vidyasetu-chalkboard * {
+  opacity: 1 !important;
+}
+
+.vidyasetu-chalkboard .chalk-title,
+html.dark .vidyasetu-chalkboard .chalk-title {
+  color: #fde047 !important;
+  border-color: #2f5e48 !important;
+}
+
+.vidyasetu-chalkboard .chalk-body,
+html.dark .vidyasetu-chalkboard .chalk-body {
+  color: #f8fafc !important;
+  font-size: 15.5px;
+  line-height: 1.65;
+}
+
+.vidyasetu-chalkboard .chalk-active-line,
+html.dark .vidyasetu-chalkboard .chalk-active-line {
+  color: #ffffff !important;
+}
+
+.vidyasetu-chalkboard .chalk-bullet,
+html.dark .vidyasetu-chalkboard .chalk-bullet {
+  color: #fde047 !important;
+}
+
+.vidyasetu-chalkboard .chalk-formula,
+html.dark .vidyasetu-chalkboard .chalk-formula {
+  background-color: #081711 !important;
+  border: 1.5px solid #38bdf8 !important;
+  color: #7dd3fc !important;
+}
+
+.vidyasetu-chalkboard .chalk-code-panel,
+html.dark .vidyasetu-chalkboard .chalk-code-panel {
+  background-color: #081711 !important;
+  border: 1.5px solid #2f5e48 !important;
+}
+
+.vidyasetu-chalkboard .chalk-code-step,
+html.dark .vidyasetu-chalkboard .chalk-code-step {
+  background-color: #0b1f17 !important;
+  border: 1px solid #28523f !important;
+}
+
+.vidyasetu-chalkboard .chalk-code-text,
+html.dark .vidyasetu-chalkboard .chalk-code-text {
+  color: #6ee7b7 !important;
+}
+
+.vidyasetu-chalkboard .chalk-code-lineno,
+html.dark .vidyasetu-chalkboard .chalk-code-lineno {
+  color: #fde047 !important;
+}
+
+.vidyasetu-chalkboard .chalk-answer-box,
+html.dark .vidyasetu-chalkboard .chalk-answer-box {
+  background-color: #081711 !important;
+  border: 2px solid #34d399 !important;
+  color: #ecfdf5 !important;
+}
+
+.vidyasetu-chalkboard .chalk-badge-amber,
+html.dark .vidyasetu-chalkboard .chalk-badge-amber {
+  background-color: #422006 !important;
+  color: #fde68a !important;
+  border: 1px solid #f59e0b !important;
+}
+
+.vidyasetu-chalkboard .chalk-badge-sky,
+html.dark .vidyasetu-chalkboard .chalk-badge-sky {
+  background-color: #082f49 !important;
+  color: #bae6fd !important;
+  border: 1px solid #38bdf8 !important;
+}
+
+.vidyasetu-chalkboard .chalk-table,
+html.dark .vidyasetu-chalkboard .chalk-table {
+  background-color: #081711 !important;
+  border-color: #34d399 !important;
+  color: #ecfdf5 !important;
+}
+
+.vidyasetu-chalkboard .chalk-table th,
+html.dark .vidyasetu-chalkboard .chalk-table th {
+  background-color: #103224 !important;
+  color: #fde047 !important;
+  border-color: #2f5e48 !important;
+}
+
+.vidyasetu-chalkboard .chalk-table td,
+html.dark .vidyasetu-chalkboard .chalk-table td {
+  color: #ecfdf5 !important;
+  border-color: #1f4736 !important;
+}
+
+.vidyasetu-chalkboard .chalk-caret {
+  display: inline-block;
+  width: 3px;
+  height: 1.05em;
+  margin-left: 3px;
+  vertical-align: -0.14em;
+  border-radius: 2px;
+  background-color: #fde047;
+  box-shadow: 0 0 8px rgba(253, 224, 71, 0.85);
+  animation: chalk-caret-blink 0.9s steps(2, start) infinite;
+}
+
+@keyframes chalk-caret-blink {
+  0%, 49% { opacity: 1; }
+  50%, 100% { opacity: 0.25; }
+}
+
+@media (min-width: 640px) {
+  .vidyasetu-chalkboard .chalk-body,
+  html.dark .vidyasetu-chalkboard .chalk-body {
+    font-size: 17.5px;
+    line-height: 1.65;
+  }
+}
+
+@media (min-width: 1024px) {
+  .vidyasetu-chalkboard .chalk-body,
+  html.dark .vidyasetu-chalkboard .chalk-body {
+    font-size: 18.5px;
+    line-height: 1.68;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .vidyasetu-chalkboard .chalk-caret {
+    animation: none;
+  }
 }

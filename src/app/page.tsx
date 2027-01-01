@@ -1,6 +1,7 @@
 "use client";
 
 import React, { useEffect, useRef, useState } from "react";
+import Image from "next/image";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import {
@@ -28,9 +29,10 @@ import { StudyPlannerTimer } from "@/components/StudyPlannerTimer";
 import { SyllabusWorkspace } from "@/components/SyllabusWorkspace";
 import { ThemeToggle } from "@/components/ThemeToggle";
 import type { StudentProfile, StudyPlanBlock, SyllabusMode, SyllabusSubject } from "@/lib/types";
-import { useBackOverlay } from "@/lib/useBackOverlay";
+import { hasActiveBackOverlay, isOverlayPopActive, useBackOverlay } from "@/lib/useBackOverlay";
 import { AUTH_LOGOUT_STORAGE_KEY } from "@/lib/auth-events";
 import { cacheProfile, clearCachedProfile, readCachedProfile } from "@/lib/profile-cache";
+import { VIDYASETU_LOGO_PATH } from "@/lib/subject-teachers";
 
 type TabId = "syllabus" | "planner" | "chat" | "games" | "homework";
 
@@ -49,7 +51,10 @@ export default function HomePage() {
   const [selectedTopicId, setSelectedTopicId] = useState("");
   const [activeNoteContext, setActiveNoteContext] = useState<ActiveNoteContextPayload | null>(null);
   const [queuedChatPrompt, setQueuedChatPrompt] = useState<string | null>(null);
+  const [backGuardToast, setBackGuardToast] = useState("");
   const authGenerationRef = useRef(0);
+  const loggingOutRef = useRef(false);
+  const backGuardToastTimerRef = useRef<number | null>(null);
   useBackOverlay(editingStream, () => setEditingStream(false));
 
   const [blocks, setBlocks] = useState<StudyPlanBlock[]>([]);
@@ -137,11 +142,71 @@ export default function HomePage() {
       setBooting(false);
     }
     void loadSession(Boolean(cachedProfile));
+
+    // Re-verify session when mobile browsers restore a page from bfcache.
+    const handlePageShow = (event: PageTransitionEvent) => {
+      if (event.persisted) {
+        void loadSession(true);
+      }
+    };
+    window.addEventListener("pageshow", handlePageShow);
+    return () => window.removeEventListener("pageshow", handlePageShow);
   }, []);
 
   useEffect(() => {
     if (profile?.onboardingCompleted) cacheProfile(profile);
   }, [profile]);
+
+  // Authenticated home Back guard: keeps logged-in users inside the app instead of stepping back to /login.
+  const isAuthHome = Boolean(profile?.onboardingCompleted) && !editingStream;
+  useEffect(() => {
+    if (!isAuthHome || loggingOutRef.current) return;
+
+    const existingState = (window.history.state && typeof window.history.state === "object")
+      ? (window.history.state as Record<string, unknown>)
+      : {};
+    if (!existingState.__vidyasetuBackOverlay) {
+      window.history.replaceState({ ...existingState, vidyasetuAuthHome: true }, "", window.location.href);
+      if (!existingState.__vidyasetuGuard) {
+        window.history.pushState(
+          { ...existingState, vidyasetuAuthHome: true, __vidyasetuGuard: true },
+          "",
+          window.location.href
+        );
+      }
+    }
+
+    const handleAuthHomePopState = (event: PopStateEvent) => {
+      if (loggingOutRef.current) return;
+      const state = (event.state && typeof event.state === "object")
+        ? (event.state as Record<string, unknown>)
+        : {};
+      // Allow overlays and the guard entry itself to settle without looping pushState.
+      if (state.__vidyasetuGuard === true || state.__vidyasetuBackOverlay) return;
+      if (hasActiveBackOverlay() || isOverlayPopActive()) return;
+
+      window.history.pushState(
+        { vidyasetuAuthHome: true, __vidyasetuGuard: true },
+        "",
+        window.location.href
+      );
+      setBackGuardToast("Logged in — use Logout in Profile to switch account");
+      if (backGuardToastTimerRef.current !== null) window.clearTimeout(backGuardToastTimerRef.current);
+      backGuardToastTimerRef.current = window.setTimeout(() => {
+        backGuardToastTimerRef.current = null;
+        setBackGuardToast("");
+      }, 2800);
+    };
+
+    window.addEventListener("popstate", handleAuthHomePopState);
+    return () => {
+      window.removeEventListener("popstate", handleAuthHomePopState);
+      if (backGuardToastTimerRef.current !== null) {
+        window.clearTimeout(backGuardToastTimerRef.current);
+        backGuardToastTimerRef.current = null;
+      }
+    };
+  }, [isAuthHome]);
 
   useEffect(() => {
     const handleProfileUpdate = (event: Event) => {
@@ -215,6 +280,7 @@ export default function HomePage() {
 
   async function handleLogout() {
     const generation = ++authGenerationRef.current;
+    loggingOutRef.current = true;
     try {
       const response = await fetch("/api/auth/logout", { method: "POST", credentials: "include" });
       if (!response.ok) throw new Error("Logout could not be confirmed. Please try again.");
@@ -235,7 +301,11 @@ export default function HomePage() {
       setQueuedChatPrompt(null);
       setActiveTab("syllabus");
       setMobileSearchActive(false);
+      setEditingStream(false);
+      setBackGuardToast("");
+      router.replace("/login");
     } catch (error) {
+      loggingOutRef.current = false;
       if (generation === authGenerationRef.current) {
         setBootError(error instanceof Error ? error.message : "Logout could not be confirmed. Please try again.");
       }
@@ -244,8 +314,12 @@ export default function HomePage() {
 
   if (booting) {
     return (
-      <div className="flex min-h-dvh items-center justify-center text-sm font-medium text-slate-500">
-        Loading VidyaSetu workspace...
+      <div className="flex min-h-dvh flex-col items-center justify-center gap-4 bg-slate-50 px-4 text-center">
+        <Image src={VIDYASETU_LOGO_PATH} alt="VidyaSetu" width={64} height={64} unoptimized className="h-16 w-16 rounded-2xl object-contain shadow-sm" />
+        <div>
+          <p className="text-lg font-extrabold tracking-tight text-slate-900">VidyaSetu</p>
+          <p className="mt-1 text-xs font-medium text-slate-500">Loading your study workspace…</p>
+        </div>
       </div>
     );
   }
@@ -266,10 +340,13 @@ export default function HomePage() {
       <AuthOnboarding
         existingProfile={profile}
         onComplete={(updated) => {
+          loggingOutRef.current = false;
+          cacheProfile(updated);
           setSelectedSubjectId("");
           setSelectedTopicId("");
           setProfile(updated);
           window.dispatchEvent(new CustomEvent("vidyasetu:profile-updated", { detail: updated }));
+          window.history.replaceState({ vidyasetuAuthHome: true }, "", "/");
           setEditingStream(false);
         }}
       />
@@ -567,6 +644,14 @@ export default function HomePage() {
           </button>
         ))}
       </nav>
+      {backGuardToast && (
+        <div
+          role="status"
+          className="fixed bottom-16 left-1/2 z-50 w-[min(92vw,26rem)] -translate-x-1/2 rounded-xl bg-slate-900 px-4 py-2.5 text-center text-xs font-semibold text-white shadow-xl sm:bottom-5"
+        >
+          {backGuardToast}
+        </div>
+      )}
     </div>
   );
 }

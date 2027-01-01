@@ -1,13 +1,17 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
+import Image from "next/image";
 import { useRouter } from "next/navigation";
 import { AuthOnboarding } from "@/components/AuthOnboarding";
 import type { StudentProfile } from "@/lib/types";
 import { cacheProfile } from "@/lib/profile-cache";
+import { VIDYASETU_LOGO_PATH } from "@/lib/subject-teachers";
 
 function safeDestination(value: string | null): string {
-  return value?.startsWith("/") && !value.startsWith("//") ? value : "/";
+  if (!value || !value.startsWith("/") || value.startsWith("//")) return "/";
+  if (value === "/login" || value.startsWith("/login?")) return "/";
+  return value;
 }
 
 export default function LoginPage() {
@@ -17,41 +21,56 @@ export default function LoginPage() {
   const [sessionError, setSessionError] = useState("");
   const [retryCount, setRetryCount] = useState(0);
 
+  const verifySession = useCallback(async (target: string, isCancelled: () => boolean) => {
+    setSessionError("");
+    try {
+      const response = await fetch("/api/auth/session", { cache: "no-store", credentials: "include" });
+      if (!response.ok) throw new Error("Could not verify your session.");
+      const session = (await response.json()) as { authenticated?: boolean; profile?: StudentProfile | null };
+      if (isCancelled()) return;
+      if (session.authenticated && session.profile?.onboardingCompleted) {
+        cacheProfile(session.profile);
+        window.history.replaceState({ vidyasetuAuthHome: true }, "", target);
+        router.replace(target);
+        return;
+      }
+      setCheckingSession(false);
+    } catch (error: unknown) {
+      if (!isCancelled()) {
+        setSessionError(error instanceof Error ? error.message : "Could not verify your session.");
+        setCheckingSession(false);
+      }
+    }
+  }, [router]);
+
   useEffect(() => {
     const next = new URLSearchParams(window.location.search).get("next");
-    setDestination(safeDestination(next));
+    const target = safeDestination(next);
+    setDestination(target);
     let active = true;
-    let redirecting = false;
-    setSessionError("");
-    fetch("/api/auth/session", { cache: "no-store", credentials: "include" })
-      .then(async (response) => {
-        if (!response.ok) throw new Error("Could not verify your session.");
-        return response.json() as Promise<{ authenticated?: boolean }>;
-      })
-      .then((session) => {
-        if (active && session.authenticated) {
-          redirecting = true;
-          router.replace("/");
-        }
-      })
-      .catch((error: unknown) => {
-        if (active) setSessionError(error instanceof Error ? error.message : "Could not verify your session.");
-      })
-      .finally(() => {
-        if (active && !redirecting) setCheckingSession(false);
-      });
+    void verifySession(target, () => !active);
+
+    // Handle mobile browser bfcache restore so a logged-in user can never see a stale cached Login screen.
+    const handlePageShow = (event: PageTransitionEvent) => {
+      if (event.persisted) {
+        setCheckingSession(true);
+        void verifySession(target, () => !active);
+      }
+    };
+    window.addEventListener("pageshow", handlePageShow);
     return () => {
       active = false;
+      window.removeEventListener("pageshow", handlePageShow);
     };
-  }, [retryCount, router]);
+  }, [retryCount, verifySession]);
 
   if (checkingSession) {
     return (
-      <main className="flex min-h-dvh items-center justify-center bg-slate-50 px-4">
-        <div className="w-full max-w-md animate-pulse rounded-2xl border border-slate-200 bg-white p-8">
-          <div className="h-5 w-40 rounded bg-slate-200" />
-          <div className="mt-5 h-11 rounded bg-slate-100" />
-          <div className="mt-3 h-11 rounded bg-slate-100" />
+      <main className="flex min-h-dvh flex-col items-center justify-center gap-4 bg-slate-50 px-4 text-center">
+        <Image src={VIDYASETU_LOGO_PATH} alt="VidyaSetu" width={64} height={64} unoptimized className="h-16 w-16 rounded-2xl object-contain shadow-sm" />
+        <div>
+          <p className="text-lg font-extrabold tracking-tight text-slate-900">VidyaSetu</p>
+          <p className="mt-1 text-xs font-medium text-slate-500">Checking your session…</p>
         </div>
       </main>
     );
@@ -76,15 +95,14 @@ export default function LoginPage() {
   }
 
   return (
-    <>
-      <AuthOnboarding
-        existingProfile={null}
-        onComplete={(profile: StudentProfile) => {
-          cacheProfile(profile);
-          window.dispatchEvent(new CustomEvent("vidyasetu:profile-updated", { detail: profile }));
-          router.replace(destination);
-        }}
-      />
-    </>
+    <AuthOnboarding
+      existingProfile={null}
+      onComplete={(profile: StudentProfile) => {
+        cacheProfile(profile);
+        window.dispatchEvent(new CustomEvent("vidyasetu:profile-updated", { detail: profile }));
+        window.history.replaceState({ vidyasetuAuthHome: true }, "", destination);
+        router.replace(destination);
+      }}
+    />
   );
 }

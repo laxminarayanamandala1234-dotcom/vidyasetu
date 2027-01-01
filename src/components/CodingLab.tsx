@@ -68,6 +68,7 @@ import { ProgramFinderPanel } from "@/components/ProgramFinderPanel";
 import { XmlJsonTree } from "@/components/XmlJsonTree";
 import { useBackOverlay } from "@/lib/useBackOverlay";
 import { AITeacherWhiteboard } from "@/components/AITeacherWhiteboard";
+import { unlockSpeechSynthesis } from "@/lib/teacher-voices";
 import { useSelectedSpeechLanguage } from "@/lib/speech";
 import type { LanguageCode } from "@/lib/types";
 import type { CodingLessonContext } from "@/lib/ai-lesson";
@@ -1787,7 +1788,10 @@ export function CodingLab({ userId, userName, scopeLabel, preferredLanguage }: C
 
           <button
             type="button"
-            onClick={() => setCodingLessonOpen(true)}
+            onClick={() => {
+              unlockSpeechSynthesis();
+              setCodingLessonOpen(true);
+            }}
             aria-label="Explain Code & Algorithm (Video)"
             title="Explain Code & Algorithm (Video)"
             className="inline-flex min-h-10 items-center gap-1.5 rounded-md bg-emerald-600 px-2.5 py-2 text-[11px] font-extrabold text-white shadow-sm hover:bg-emerald-500 sm:px-3"
