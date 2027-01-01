@@ -24,21 +24,26 @@ declare global {
   var __vidyaSetuVisionWarned: boolean | undefined;
 }
 
-export function getActiveVisionProvider(): VisionProviderInfo {
-  const geminiKey = process.env.GEMINI_API_KEY?.trim();
-  if (geminiKey) {
-    return {
+export function getAvailableVisionProviders(): { provider: "gemini" | "groq"; model: string }[] {
+  const providers: { provider: "gemini" | "groq"; model: string }[] = [];
+  if (process.env.GEMINI_API_KEY?.trim()) {
+    providers.push({
       provider: "gemini",
       model: process.env.VISION_MODEL?.trim() || "gemini-3.5-flash-lite",
-    };
+    });
   }
-  const groqKey = process.env.GROQ_API_KEY?.trim();
-  if (groqKey) {
-    return {
+  if (process.env.GROQ_API_KEY?.trim()) {
+    providers.push({
       provider: "groq",
-      model: process.env.VISION_MODEL?.trim() || "qwen/qwen3.8-27b",
-    };
+      model: process.env.GROQ_VISION_MODEL?.trim() || "qwen/qwen3.8-27b",
+    });
   }
+  return providers;
+}
+
+export function getActiveVisionProvider(): VisionProviderInfo {
+  const active = getAvailableVisionProviders()[0];
+  if (active) return active;
   if (!globalThis.__vidyaSetuVisionWarned) {
     console.warn(
       "[VidyaSetu] No AI Vision provider configured (missing GEMINI_API_KEY and GROQ_API_KEY). Image search will return HTTP 503."

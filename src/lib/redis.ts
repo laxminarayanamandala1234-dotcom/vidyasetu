@@ -24,7 +24,11 @@ export function getRedisClient(): Redis | null {
     return null;
   }
 
-  const client = new Redis({ url, token });
+  const client = new Redis({
+    url,
+    token,
+    signal: () => AbortSignal.timeout(450),
+  });
   globalThis.__vidyaSetuRedis = client;
   return client;
 }

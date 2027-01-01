@@ -7,6 +7,7 @@ import {
   type CodingLanguageId,
 } from "@/lib/coding";
 import { checkRateLimit } from "@/lib/rate-limit";
+import { getAuthenticatedUserId } from "@/lib/auth";
 import { getRedisClient } from "@/lib/redis";
 import { getGeminiClient, safeParseJsonObject } from "@/lib/vision";
 
@@ -460,7 +461,8 @@ export async function POST(req: Request) {
   ) as ExplanationLanguage;
 
   // Lightweight per-IP rate limit
-  const rate = checkRateLimit(`explain:${getClientIp(req)}`, 25, 60 * 1000);
+  const userId = await getAuthenticatedUserId();
+  const rate = await checkRateLimit(`explain:${userId || getClientIp(req)}`, 25, 60 * 1000);
   if (!rate.allowed) {
     return NextResponse.json(
       {

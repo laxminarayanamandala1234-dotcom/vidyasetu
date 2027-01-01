@@ -2,6 +2,7 @@
 
 import React, { useCallback, useEffect, useRef, useState } from "react";
 import dynamic from "next/dynamic";
+import Image from "next/image";
 import {
   Camera,
   Check,
@@ -11,7 +12,6 @@ import {
   Download,
   ExternalLink,
   Eye,
-  RotateCcw,
   Search,
   Share2,
   Sparkles,
@@ -25,6 +25,8 @@ import { SpeechControls } from "@/components/SpeechControls";
 import { useSelectedSpeechLanguage } from "@/lib/speech";
 import { NoteCardRenderer } from "@/components/NoteCardRenderer";
 import { VideoExplanationButton } from "@/components/VideoExplanationButton";
+import { compressImageFile } from "@/lib/compress-image";
+import { useBackOverlay } from "@/lib/useBackOverlay";
 
 const MarkdownMath = dynamic(
   () => import("@/components/MarkdownMath").then((module) => module.MarkdownMath),
@@ -66,8 +68,8 @@ interface SearchBarWithVisionProps {
 
 const ALLOWED_RAW_TYPES = new Set(["image/jpeg", "image/png", "image/webp"]);
 const MAX_RAW_FILE_BYTES = 15 * 1024 * 1024; // 15 MB raw before compression
-const MAX_CANVAS_DIM = 1600;
-const JPEG_QUALITY = 0.82;
+const MAX_CANVAS_DIM = 1400;
+const JPEG_QUALITY = 0.8;
 
 const SOURCE_BADGE_MAP: Record<NoteSourceType, { label: string; className: string }> = {
   verified_syllabus: {
@@ -93,52 +95,8 @@ function SafeMarkdownBlock({ text }: { text: string }) {
 }
 
 async function compressImageToJpeg(file: Blob): Promise<Blob> {
-  return new Promise((resolve, reject) => {
-    const objectUrl = URL.createObjectURL(file);
-    const img = new Image();
-    img.onload = () => {
-      try {
-        let { width, height } = img;
-        if (width > MAX_CANVAS_DIM || height > MAX_CANVAS_DIM) {
-          const ratio = Math.min(MAX_CANVAS_DIM / width, MAX_CANVAS_DIM / height);
-          width = Math.max(1, Math.round(width * ratio));
-          height = Math.max(1, Math.round(height * ratio));
-        }
-        const canvas = document.createElement("canvas");
-        canvas.width = width;
-        canvas.height = height;
-        const ctx = canvas.getContext("2d");
-        if (!ctx) {
-          URL.revokeObjectURL(objectUrl);
-          reject(new Error("Canvas compression is unavailable in this browser."));
-          return;
-        }
-        ctx.fillStyle = "#ffffff";
-        ctx.fillRect(0, 0, width, height);
-        ctx.drawImage(img, 0, 0, width, height);
-        canvas.toBlob(
-          (blob) => {
-            URL.revokeObjectURL(objectUrl);
-            if (!blob) {
-              reject(new Error("Failed to compress image."));
-              return;
-            }
-            resolve(blob);
-          },
-          "image/jpeg",
-          JPEG_QUALITY
-        );
-      } catch (err) {
-        URL.revokeObjectURL(objectUrl);
-        reject(err instanceof Error ? err : new Error("Image compression failed."));
-      }
-    };
-    img.onerror = () => {
-      URL.revokeObjectURL(objectUrl);
-      reject(new Error("Could not read the selected image file."));
-    };
-    img.src = objectUrl;
-  });
+  const input = file instanceof File ? file : new File([file], "photo.jpg", { type: file.type || "image/jpeg" });
+  return compressImageFile(input, { maxDimension: MAX_CANVAS_DIM, maxBytes: 600 * 1024 });
 }
 
 function deriveNormalizedScopeParams(
@@ -226,7 +184,6 @@ export function SearchBarWithVision({
   const [solvingMath, setSolvingMath] = useState(false);
 
   // Image / Camera Search state
-  const [draggingOver, setDraggingOver] = useState(false);
   const [pendingBlob, setPendingBlob] = useState<Blob | null>(null);
   const [pendingPreviewUrl, setPendingPreviewUrl] = useState<string | null>(null);
   const [pendingFileName, setPendingFileName] = useState<string>("");
@@ -246,6 +203,8 @@ export function SearchBarWithVision({
 
   const galleryInputRef = useRef<HTMLInputElement | null>(null);
   const nativeCameraInputRef = useRef<HTMLInputElement | null>(null);
+  const imageSearchAbortRef = useRef<AbortController | null>(null);
+  const imageSearchInFlightRef = useRef(false);
   const abortControllerRef = useRef<AbortController | null>(null);
   const mathSolveAbortRef = useRef<AbortController | null>(null);
   const debounceRef = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -268,12 +227,18 @@ export function SearchBarWithVision({
     setCameraReady(false);
   }, []);
 
+  useBackOverlay(cameraOpen, () => {
+    stopCameraStream();
+    setCameraOpen(false);
+  });
+
   // Strict cleanup on unmount
   useEffect(() => {
     return () => {
       stopCameraStream();
       abortControllerRef.current?.abort();
       mathSolveAbortRef.current?.abort();
+      imageSearchAbortRef.current?.abort();
       if (debounceRef.current) clearTimeout(debounceRef.current);
     };
   }, [stopCameraStream]);
@@ -431,6 +396,7 @@ export function SearchBarWithVision({
   }, [searchQuery, narrowToSubject, executeSearch]);
 
   async function acceptImageFile(file: File | Blob, label = "photo.jpg") {
+    imageSearchAbortRef.current?.abort();
     setImageError(null);
     setImageResult(null);
 
@@ -456,6 +422,7 @@ export function SearchBarWithVision({
   }
 
   function clearPendingImage() {
+    imageSearchAbortRef.current?.abort();
     if (pendingPreviewUrl) URL.revokeObjectURL(pendingPreviewUrl);
     setPendingBlob(null);
     setPendingPreviewUrl(null);
@@ -492,12 +459,7 @@ export function SearchBarWithVision({
         stopCameraStream();
         setCameraOpen(false);
         if (blob) {
-          if (pendingPreviewUrl) URL.revokeObjectURL(pendingPreviewUrl);
-          setPendingBlob(blob);
-          setPendingPreviewUrl(URL.createObjectURL(blob));
-          setPendingFileName("camera-capture.jpg");
-          setImageError(null);
-          setImageResult(null);
+          void acceptImageFile(blob, "camera-capture.jpg");
         }
       },
       "image/jpeg",
@@ -506,7 +468,10 @@ export function SearchBarWithVision({
   }
 
   async function handleSubmitImageSearch() {
-    if (!pendingBlob || analyzingImage) return;
+    if (!pendingBlob || imageSearchInFlightRef.current) return;
+    imageSearchInFlightRef.current = true;
+    const controller = new AbortController();
+    imageSearchAbortRef.current = controller;
     setAnalyzingImage(true);
     setImageError(null);
     setImageResult(null);
@@ -531,8 +496,10 @@ export function SearchBarWithVision({
       const res = await fetch("/api/search/image", {
         method: "POST",
         body: form,
+        signal: controller.signal,
       });
       const data = (await res.json()) as Partial<ImageSearchApiResult> & { message?: string; error?: string };
+      if (controller.signal.aborted) return;
       if (!res.ok) {
         setImageError(
           data.message ||
@@ -546,9 +513,15 @@ export function SearchBarWithVision({
 
       setImageResult(data as ImageSearchApiResult);
     } catch {
-      setImageError("Network error while uploading photo. Check your connection and retry.");
+      if (!controller.signal.aborted) {
+        setImageError("Network error while uploading photo. Check your connection and retry.");
+      }
     } finally {
-      setAnalyzingImage(false);
+      if (imageSearchAbortRef.current === controller) {
+        imageSearchAbortRef.current = null;
+        imageSearchInFlightRef.current = false;
+        setAnalyzingImage(false);
+      }
     }
   }
 
@@ -596,6 +569,16 @@ export function SearchBarWithVision({
           <input
             value={searchQuery}
             onChange={(e) => setSearchQuery(e.target.value)}
+            onPaste={(event) => {
+              const imageItem = Array.from(event.clipboardData.items).find((item) =>
+                item.type.startsWith("image/")
+              );
+              const file = imageItem?.getAsFile();
+              if (file) {
+                event.preventDefault();
+                void acceptImageFile(file, file.name || "pasted-photo.jpg");
+              }
+            }}
             placeholder={`Search notes in ${scopeBadge}...`}
             className="w-full rounded-xl border border-slate-300 py-2.5 pl-9 pr-10 text-sm outline-none focus:border-indigo-500 focus:ring-2 focus:ring-indigo-100"
           />
@@ -625,6 +608,91 @@ export function SearchBarWithVision({
         </button>
 
       </form>
+      <input
+        ref={galleryInputRef}
+        type="file"
+        accept="image/*"
+        className="hidden"
+        onChange={(event) => {
+          const file = event.currentTarget.files?.[0];
+          if (file) void acceptImageFile(file, file.name);
+          event.currentTarget.value = "";
+        }}
+      />
+      <input
+        ref={nativeCameraInputRef}
+        type="file"
+        accept="image/*"
+        capture="environment"
+        className="hidden"
+        onChange={(event) => {
+          const file = event.currentTarget.files?.[0];
+          if (file) void acceptImageFile(file, file.name || "camera-photo.jpg");
+          event.currentTarget.value = "";
+        }}
+      />
+      <div className="mt-2 flex flex-wrap items-center gap-2">
+        <button
+          type="button"
+          disabled={analyzingImage}
+          onClick={() => galleryInputRef.current?.click()}
+          className="inline-flex min-h-10 items-center gap-1.5 rounded-lg border border-slate-300 px-3 text-xs font-semibold text-slate-700 hover:bg-slate-50 disabled:opacity-50"
+        >
+          <Eye className="h-3.5 w-3.5" />
+          Choose photo
+        </button>
+        <button
+          type="button"
+          disabled={analyzingImage}
+          onClick={() => {
+            setCameraError(null);
+            setCameraOpen(true);
+          }}
+          className="inline-flex min-h-10 items-center gap-1.5 rounded-lg border border-slate-300 px-3 text-xs font-semibold text-slate-700 hover:bg-slate-50 disabled:opacity-50"
+        >
+          <Camera className="h-3.5 w-3.5" />
+          Camera
+        </button>
+        <span className="text-[11px] text-slate-500">Or paste a photo into the search field with Ctrl+V.</span>
+      </div>
+      {pendingPreviewUrl && (
+        <div className="mt-3 flex flex-wrap items-center gap-3 rounded-xl border border-slate-200 bg-slate-50 p-3">
+          <Image
+            src={pendingPreviewUrl}
+            alt="Selected image search preview"
+            width={96}
+            height={80}
+            unoptimized
+            className="h-20 w-24 rounded-lg border border-slate-200 bg-white object-contain"
+          />
+          <div className="min-w-0 flex-1 space-y-2">
+            <p className="truncate text-xs font-semibold text-slate-700">{pendingFileName || "Selected photo"}</p>
+            <input
+              value={imageHint}
+              onChange={(event) => setImageHint(event.target.value)}
+              placeholder="Optional: what should we focus on?"
+              className="min-h-9 w-full rounded-lg border border-slate-300 bg-white px-2.5 text-xs outline-none focus:border-indigo-500"
+            />
+          </div>
+          <button
+            type="button"
+            onClick={clearPendingImage}
+            aria-label="Remove selected photo"
+            className="rounded-lg p-2 text-slate-600 hover:bg-white"
+          >
+            <X className="h-4 w-4" />
+          </button>
+          <button
+            type="button"
+            disabled={analyzingImage}
+            onClick={() => void handleSubmitImageSearch()}
+            className="inline-flex min-h-10 items-center gap-1.5 rounded-lg bg-indigo-600 px-3 text-xs font-bold text-white hover:bg-indigo-700 disabled:opacity-50"
+          >
+            <Sparkles className="h-3.5 w-3.5" />
+            {analyzingImage ? "Analyzing..." : "Search image"}
+          </button>
+        </div>
+      )}
       {onOpenHomework && (
         <button
           type="button"

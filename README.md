@@ -2,6 +2,8 @@
 
 **VidyaSetu** is a scalable, multi-user web learning workspace built with **Next.js (App Router), React, TypeScript, Tailwind CSS, and SQLite (WAL mode)** — with a drop-in **PostgreSQL / Supabase schema** ([`db/postgres-schema.sql`](db/postgres-schema.sql)) ready for cloud deployment.
 
+> **Vercel storage limitation:** The current runtime uses a local SQLite database under `/tmp/.vidyasetu-data` on Vercel. That filesystem is ephemeral and isolated per function instance; the PostgreSQL schema files are not a runtime adapter. Profile and learning data are therefore not durable or consistently shared across Vercel instances until the APIs are migrated to a shared database.
+
 ## Features Implemented
 - **Multi-User Isolation & Concurrent Access:**
   - Email OTP registration/login with Supabase Auth (or Resend email fallback), a 30-second resend cooldown, and HMAC-SHA256 HTTP-only session cookies (`vs_session`).

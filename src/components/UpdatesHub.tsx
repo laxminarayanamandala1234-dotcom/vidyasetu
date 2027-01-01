@@ -5,6 +5,7 @@ import { useMemo, useState } from "react";
 import { Bell, ExternalLink, Instagram, ShieldCheck } from "lucide-react";
 import { ShareMenu } from "@/components/ShareMenu";
 import type { ContentUpdate, SocialLink } from "@/lib/content-update-types";
+import { useSafeBack } from "@/lib/useSafeBack";
 
 type UpdateCategory = "all" | "school" | "inter" | "btech" | "competitive";
 
@@ -41,6 +42,7 @@ export function UpdatesHub({
   updatesConfigured: boolean;
   socialLinks: SocialLink[];
 }) {
+  const safeBack = useSafeBack();
   const [category, setCategory] = useState<UpdateCategory>("all");
   const visibleUpdates = useMemo(
     () => category === "all"
@@ -52,9 +54,9 @@ export function UpdatesHub({
   return (
     <main className="mx-auto min-h-dvh max-w-6xl px-3 py-5 pb-16 sm:px-6 sm:py-8">
       <header className="mb-6 flex flex-wrap items-center justify-between gap-3">
-        <Link href="/" className="inline-flex min-h-11 items-center gap-2 rounded-xl border border-slate-200 bg-white px-3 text-sm font-bold text-slate-800 hover:bg-slate-50">
+        <button type="button" onClick={safeBack} className="inline-flex min-h-11 items-center gap-2 rounded-xl border border-slate-200 bg-white px-3 text-sm font-bold text-slate-800 hover:bg-slate-50">
           VidyaSetu Workspace
-        </Link>
+        </button>
         <Link href="/updates/admin" className="inline-flex min-h-11 items-center gap-2 rounded-xl bg-indigo-600 px-3 text-sm font-bold text-white hover:bg-indigo-700">
           <ShieldCheck className="h-4 w-4" /> Admin Review
         </Link>

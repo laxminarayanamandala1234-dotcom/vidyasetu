@@ -190,6 +190,7 @@ export function AuthOnboarding({ existingProfile, onComplete }: AuthOnboardingPr
     try {
       const res = await fetch("/api/profile", {
         method: "PUT",
+        credentials: "include",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           fullName,

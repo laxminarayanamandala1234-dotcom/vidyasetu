@@ -36,7 +36,7 @@ export async function POST(req: Request) {
   const userId = await getAuthenticatedUserId();
   if (!userId) return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
 
-  const rate = checkRateLimit(`chat-explanation:${userId}`, 40, 60 * 1000);
+  const rate = await checkRateLimit(`chat-explanation:${userId}`, 40, 60 * 1000);
   if (!rate.allowed) {
     return NextResponse.json(
       { error: `Explanation limit reached. Retry in ${rate.retryAfterSeconds}s.` },

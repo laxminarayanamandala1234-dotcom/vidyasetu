@@ -31,7 +31,7 @@ export async function POST(req: Request) {
       );
     }
 
-    const rate = checkRateLimit(`otp:email:${identifier}`, 5, 5 * 60 * 1000);
+    const rate = await checkRateLimit(`otp:email:${identifier}`, 5, 5 * 60 * 1000);
     if (!rate.allowed) {
       return NextResponse.json(
         { error: `Too many OTP requests. Retry in ${rate.retryAfterSeconds}s.` },

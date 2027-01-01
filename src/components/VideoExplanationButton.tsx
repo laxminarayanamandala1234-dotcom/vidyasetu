@@ -2,6 +2,7 @@
 
 import { useEffect, useRef, useState } from "react";
 import { Pause, Play, RotateCcw, SkipBack, SkipForward, Video, X } from "lucide-react";
+import { useBackOverlay } from "@/lib/useBackOverlay";
 import type { LanguageCode } from "@/lib/types";
 
 const VIDEO_LANGUAGES: { code: LanguageCode; label: string; voice: string }[] = [
@@ -166,6 +167,8 @@ export function VideoExplanationButton({
     setIsPaused(false);
     setOpen(false);
   }
+
+  useBackOverlay(open, closePlayer);
 
   function moveScene(nextIndex: number) {
     const count = player?.scenes.length || 0;

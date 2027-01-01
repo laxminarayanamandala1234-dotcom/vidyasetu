@@ -7,15 +7,17 @@ import {
 } from "@/lib/chat-stream";
 import { checkRateLimit } from "@/lib/rate-limit";
 import { resolveSearchScope } from "@/lib/search-helpers";
-import { getActiveVisionProvider, getGeminiClient, safeParseJsonObject } from "@/lib/vision";
+import { getAvailableVisionProviders, getGeminiClient } from "@/lib/vision";
 import type { LanguageCode } from "@/lib/types";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
+export const maxDuration = 60;
 
 const LANGUAGES = new Set<LanguageCode>(["en", "te", "hi", "ta", "kn", "ml", "mr", "bn", "gu", "pa", "ur"]);
 const IMAGE_TYPES = new Set(["image/jpeg", "image/png", "image/webp"]);
-const MAX_IMAGE_BYTES = 8 * 1024 * 1024;
+const MAX_IMAGE_BYTES = 1024 * 1024;
+const MAX_TOTAL_IMAGE_BYTES = 2 * 1024 * 1024;
 const MAX_TEXT_CHARS = 12000;
 
 interface SolvedQuestion {
@@ -86,6 +88,155 @@ function validateSolution(value: unknown): HomeworkSolution | null {
   };
 }
 
+function stripMarkdownFences(raw: string): string {
+  const trimmed = raw.trim();
+  const fenced = trimmed.match(/```(?:json|javascript|js)?\s*([\s\S]*?)\s*```/i);
+  return fenced?.[1]?.trim() || trimmed;
+}
+
+function extractJsonObject(raw: string): string | null {
+  const start = raw.indexOf("{");
+  if (start < 0) return null;
+  let depth = 0;
+  let inString = false;
+  let escaped = false;
+  for (let index = start; index < raw.length; index += 1) {
+    const char = raw[index];
+    if (inString) {
+      if (escaped) escaped = false;
+      else if (char === "\\") escaped = true;
+      else if (char === '"') inString = false;
+      continue;
+    }
+    if (char === '"') inString = true;
+    else if (char === "{") depth += 1;
+    else if (char === "}" && --depth === 0) return raw.slice(start, index + 1);
+  }
+  return null;
+}
+
+function escapeLatexBackslashes(raw: string): string {
+  let output = "";
+  let inString = false;
+  for (let index = 0; index < raw.length; index += 1) {
+    const char = raw[index];
+    if (char === '"') {
+      inString = !inString;
+      output += char;
+      continue;
+    }
+    if (!inString || char !== "\\") {
+      output += char;
+      continue;
+    }
+
+    const next = raw[index + 1];
+    if (!next) {
+      output += "\\\\";
+      continue;
+    }
+    const followingLetters = raw.slice(index + 1).match(/^[A-Za-z]+/)?.[0] || "";
+    const validEscape = next === '"' || next === "\\" || next === "/" ||
+      (["b", "f", "n", "r", "t"].includes(next) && followingLetters.length === 1) ||
+      (next === "u" && /^[0-9a-fA-F]{4}$/.test(raw.slice(index + 2, index + 6)));
+    output += validEscape ? `\\${next}` : `\\\\${next}`;
+    index += 1;
+  }
+  return output;
+}
+
+function parseHomeworkSolution(raw: string): HomeworkSolution | null {
+  const cleaned = stripMarkdownFences(raw);
+  const candidate = extractJsonObject(cleaned) || cleaned;
+  try {
+    return validateSolution(JSON.parse(escapeLatexBackslashes(candidate)) as unknown);
+  } catch {
+    return null;
+  }
+}
+
+function readableFallback(raw: string): HomeworkSolution | null {
+  const cleaned = stripMarkdownFences(raw);
+  if (!cleaned.trim()) return null;
+  const readableText = cleaned
+    .replace(/^\s*\{|\}\s*$/g, "")
+    .replace(/"([a-z_]+)"\s*:\s*/gi, "$1: ")
+    .replace(/\\n/g, "\n")
+    .replace(/",\s*/g, "\n")
+    .replace(/[",\[\]]/g, "")
+    .trim()
+    .slice(0, 12000);
+  const steps = readableText.split(/\r?\n/).map((line) => line.trim()).filter(Boolean).slice(0, 30);
+  if (!steps.length) return null;
+  return {
+    readable: true,
+    questions_detected: [{
+      number: "Solution",
+      extracted_text: "Structured formatting was unavailable; the provider's readable solution is preserved below.",
+      subject: "General",
+      topic: "Worked solution",
+      given: "",
+      formula_or_concept: "",
+      steps,
+      final_answer: steps[steps.length - 1],
+      common_mistake: "Review the calculation and units against the original question.",
+      verification_check: "The provider returned readable text, but structured verification was unavailable.",
+    }],
+    summary_note: "The response was returned in readable form, but could not be validated as structured JSON.",
+  };
+}
+
+async function requestVisionSolution(params: {
+  provider: "gemini" | "groq";
+  model: string;
+  prompt: string;
+  imageFiles: File[];
+  buffers: Buffer[];
+  signal: AbortSignal;
+}): Promise<string> {
+  if (params.provider === "gemini") {
+    const ai = getGeminiClient();
+    if (!ai) throw new Error("VISION_NOT_CONFIGURED");
+    const parts = [
+      { text: params.prompt },
+      ...params.imageFiles.flatMap((file, index) => [
+        { text: `Uploaded homework image ${index + 1}:` },
+        { inlineData: { mimeType: file.type, data: params.buffers[index].toString("base64") } },
+      ]),
+    ];
+    const response = await ai.models.generateContent({
+      model: params.model,
+      contents: [{ role: "user", parts }],
+      config: { responseMimeType: "application/json", maxOutputTokens: 5000, abortSignal: params.signal },
+    });
+    return response.text || "";
+  }
+
+  const key = process.env.GROQ_API_KEY?.trim();
+  if (!key) throw new Error("VISION_NOT_CONFIGURED");
+  const content = [
+    { type: "text", text: params.prompt },
+    ...params.imageFiles.map((file, index) => ({
+      type: "image_url",
+      image_url: { url: `data:${file.type};base64,${params.buffers[index].toString("base64")}` },
+    })),
+  ];
+  const response = await fetch("https://api.groq.com/openai/v1/chat/completions", {
+    method: "POST",
+    headers: { "Content-Type": "application/json", Authorization: `Bearer ${key}` },
+    body: JSON.stringify({
+      model: params.model,
+      temperature: 0.2,
+      max_tokens: 5000,
+      messages: [{ role: "user", content }],
+    }),
+    signal: params.signal,
+  });
+  if (!response.ok) throw new Error(`VISION_HTTP_${response.status}`);
+  const responseBody = (await response.json()) as { choices?: { message?: { content?: string } }[] };
+  return responseBody.choices?.[0]?.message?.content || "";
+}
+
 function buildHomeworkPrompt(params: {
   text: string;
   selector: string;
@@ -111,7 +262,7 @@ function buildHomeworkPrompt(params: {
 export async function POST(req: Request) {
   const userId = await getAuthenticatedUserId();
   if (!userId) return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
-  const rate = checkRateLimit(`homework:${userId}`, 8, 60 * 1000);
+  const rate = await checkRateLimit(`homework:${userId}`, 8, 60 * 1000);
   if (!rate.allowed) {
     return NextResponse.json({ error: `Homework solve limit reached. Retry in ${rate.retryAfterSeconds}s.` }, { status: 429 });
   }
@@ -155,8 +306,11 @@ export async function POST(req: Request) {
       return NextResponse.json({ error: "Only JPEG, PNG, and WebP homework photos are supported." }, { status: 400 });
     }
     if (!file.size || file.size > MAX_IMAGE_BYTES) {
-      return NextResponse.json({ error: "Each photo must be smaller than 8 MB." }, { status: 413 });
+      return NextResponse.json({ error: "Each compressed photo must be no larger than 1 MB." }, { status: 413 });
     }
+  }
+  if (imageFiles.reduce((total, file) => total + file.size, 0) > MAX_TOTAL_IMAGE_BYTES) {
+    return NextResponse.json({ error: "Combined homework photos must be no larger than 2 MB." }, { status: 413 });
   }
 
   const profile = getProfileByUserId(userId);
@@ -180,76 +334,86 @@ export async function POST(req: Request) {
   if (providers.length === 0) {
     return NextResponse.json({ error: "Homework Solver is not configured. Add a server-side AI provider key and retry." }, { status: 503 });
   }
+  const visionProviders = imageFiles.length ? getAvailableVisionProviders() : [];
+  if (imageFiles.length && visionProviders.length === 0) {
+    return NextResponse.json({ error: "Photo solving is not configured. Add a server-side vision provider key and retry." }, { status: 503 });
+  }
 
   const buffers: Buffer[] = [];
+  const providerSignal = AbortSignal.any([req.signal, AbortSignal.timeout(45_000)]);
+  let stage = "prepare";
   try {
     let raw = "";
+    let solution: HomeworkSolution | null = null;
     if (imageFiles.length > 0) {
-      const vision = getActiveVisionProvider();
-      if (!vision.provider || !vision.model) {
-        return NextResponse.json({ error: "Photo solving is not configured. Add a server-side vision provider key and retry." }, { status: 503 });
-      }
       for (const file of imageFiles) buffers.push(Buffer.from(await file.arrayBuffer()));
-      if (vision.provider === "gemini") {
-        const ai = getGeminiClient();
-        if (!ai) return NextResponse.json({ error: "Photo solving is not configured." }, { status: 503 });
-        const parts = [
-          { text: prompt },
-          ...imageFiles.flatMap((file, index) => [
-            { text: `Uploaded homework image ${index + 1}:` },
-            { inlineData: { mimeType: file.type, data: buffers[index].toString("base64") } },
-          ]),
-        ];
-        const response = await ai.models.generateContent({
-          model: vision.model,
-          contents: [{ role: "user", parts }],
-          config: { responseMimeType: "application/json", maxOutputTokens: 5000 },
-        });
-        raw = response.text || "";
-      } else {
-        const key = process.env.GROQ_API_KEY?.trim();
-        if (!key) return NextResponse.json({ error: "Photo solving is not configured." }, { status: 503 });
-        const content = [
-          { type: "text", text: prompt },
-          ...imageFiles.map((file, index) => ({
-            type: "image_url",
-            image_url: { url: `data:${file.type};base64,${buffers[index].toString("base64")}` },
-          })),
-        ];
-        const response = await fetch("https://api.groq.com/openai/v1/chat/completions", {
-          method: "POST",
-          headers: { "Content-Type": "application/json", Authorization: `Bearer ${key}` },
-          body: JSON.stringify({
-            model: vision.model,
-            temperature: 0.2,
-            max_tokens: 5000,
-            messages: [{ role: "user", content }],
-          }),
-          signal: req.signal,
-        });
-        if (!response.ok) throw new Error(`Vision provider returned HTTP ${response.status}.`);
-        const responseBody = (await response.json()) as { choices?: { message?: { content?: string } }[] };
-        raw = responseBody.choices?.[0]?.message?.content || "";
+      stage = "vision_provider";
+      const attempts = visionProviders.length > 1
+        ? visionProviders.slice(0, 2)
+        : [visionProviders[0], visionProviders[0]];
+      let lastProviderError: unknown;
+      for (const provider of attempts) {
+        try {
+          raw = await requestVisionSolution({
+            ...provider,
+            prompt,
+            imageFiles,
+            buffers,
+            signal: providerSignal,
+          });
+        } catch (providerError) {
+          lastProviderError = providerError;
+          continue;
+        }
+        solution = parseHomeworkSolution(raw);
+        if (solution) break;
+      }
+      if (!raw && lastProviderError) throw lastProviderError;
+      if (!solution && !raw.trim() && lastProviderError) {
+        throw lastProviderError;
       }
     } else {
-      const outcome = await runStreamingChatWithFallback({
+      stage = "text_provider";
+      const systemInstruction = buildTutorSystemInstruction({ scope, preferredLang: language, snippets: [] });
+      let outcome = await runStreamingChatWithFallback({
         providers,
-        systemInstruction: buildTutorSystemInstruction({ scope, preferredLang: language, snippets: [] }),
+        systemInstruction,
         turns: [{ role: "user", content: prompt }],
-        signal: req.signal,
+        signal: providerSignal,
         onDelta: (delta) => { raw += delta; },
       });
       raw = outcome.text || raw;
+      solution = parseHomeworkSolution(raw);
+      if (!solution) {
+        raw = "";
+        const retryProviders = providers.length > 1 ? providers.slice(1) : providers;
+        outcome = await runStreamingChatWithFallback({
+          providers: retryProviders,
+          systemInstruction,
+          turns: [{ role: "user", content: prompt }],
+          signal: providerSignal,
+          onDelta: (delta) => { raw += delta; },
+        });
+        raw = outcome.text || raw;
+        solution = parseHomeworkSolution(raw);
+      }
     }
 
-    const solution = validateSolution(safeParseJsonObject<unknown>(raw));
-    if (!solution) throw new Error("The homework provider returned invalid or incomplete structured JSON.");
+    solution ||= readableFallback(raw);
+    if (!solution) throw new Error("EMPTY_AI_RESPONSE");
     return NextResponse.json(solution, { headers: { "Cache-Control": "private, no-store" } });
   } catch (error) {
-    if (req.signal.aborted) return NextResponse.json({ error: "Homework solve was cancelled." }, { status: 499 });
-    const message = error instanceof Error ? error.message : "Could not solve this homework.";
-    console.error("[VidyaSetu] Homework solve failed:", message);
-    return NextResponse.json({ error: "Could not generate a verified homework solution. Please retry." }, { status: 502 });
+    if (req.signal.aborted) return NextResponse.json({ error: "Homework solve was cancelled. You can retry." }, { status: 499 });
+    const timedOut = providerSignal.aborted;
+    const errorCode = error instanceof Error ? error.message.match(/^[A-Z0-9_]+/)?.[0] : "UNKNOWN";
+    console.error("[VidyaSetu] Homework solve failed.", { stage, errorCode });
+    if (errorCode === "VISION_NOT_CONFIGURED") {
+      return NextResponse.json({ error: "Photo solving is not configured. Add a server-side vision provider key and retry." }, { status: 503 });
+    }
+    if (timedOut || (error instanceof Error && error.name === "TimeoutError")) {
+      return NextResponse.json({ error: "Homework solving timed out. Please retry." }, { status: 504 });
+    }
+    return NextResponse.json({ error: "The AI provider could not solve this homework right now. Please retry." }, { status: 502 });
   } finally {
     buffers.forEach((buffer) => buffer.fill(0));
     imageFiles = [];

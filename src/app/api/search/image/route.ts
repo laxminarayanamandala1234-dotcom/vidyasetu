@@ -1,11 +1,8 @@
-import crypto from "node:crypto";
 import { NextResponse } from "next/server";
 import { getAuthenticatedUserId, getProfileByUserId } from "@/lib/auth";
 import { getTopicNoteContent } from "@/data/notes-content";
-import { checkRateLimit } from "@/lib/rate-limit";
-import { redisGetJson, redisSetJson } from "@/lib/redis";
+import { checkRateLimit, getClientIp } from "@/lib/rate-limit";
 import {
-  buildImageScopeSegment,
   querySupabaseNotes,
   resolveSearchScope,
   upsertNoteToSupabase,
@@ -14,9 +11,10 @@ import { analyzeStudyImage, getActiveVisionProvider } from "@/lib/vision";
 import { searchLocalSyllabus, type SearchResultItem, type WebSearchResult } from "@/lib/web-search";
 
 export const runtime = "nodejs";
+export const maxDuration = 60;
 
 const ALLOWED_MIME_TYPES = new Set(["image/jpeg", "image/png", "image/webp"]);
-const MAX_IMAGE_BYTES = 8 * 1024 * 1024; // 8 MB
+const MAX_IMAGE_BYTES = 2 * 1024 * 1024;
 
 export interface ImageSearchResponse {
   status: "success";
@@ -42,7 +40,7 @@ export interface ImageSearchResponse {
 
 export async function POST(req: Request) {
   const userId = await getAuthenticatedUserId();
-  const rate = checkRateLimit(`imgsearch:${userId || "anon"}`, 15, 60 * 1000);
+  const rate = await checkRateLimit(`imgsearch:${userId || getClientIp(req)}`, 15, 60 * 1000);
   if (!rate.allowed) {
     return NextResponse.json(
       { status: "error", message: `Image search rate limit reached. Retry in ${rate.retryAfterSeconds}s.` },
@@ -83,7 +81,7 @@ export async function POST(req: Request) {
     return NextResponse.json(
       {
         status: "error",
-        message: "Image exceeds the 8 MB limit. Please crop or compress the photo and try again.",
+        message: "Image exceeds the 2 MB limit. Please crop or compress the photo and try again.",
       },
       { status: 413 }
     );
@@ -100,27 +98,11 @@ export async function POST(req: Request) {
     .slice(0, 200);
 
   let imageBuffer: Buffer | null = Buffer.from(await fileEntry.arrayBuffer());
-  const hash = crypto
-    .createHash("sha256")
-    .update(imageBuffer)
-    .update(`|${buildImageScopeSegment(scope)}|${hint.toLowerCase()}|${scope.lang}`)
-    .digest("hex");
-  const cacheKey = `imgsearch:v1:${buildImageScopeSegment(scope)}:${hash}`;
-
-  // Tier 1: Redis cache (saves Vision API quota on duplicate uploads)
-  const cached = await redisGetJson<ImageSearchResponse>(cacheKey);
-  if (cached && cached.status === "success") {
-    imageBuffer = null;
-    return NextResponse.json({
-      ...cached,
-      tier: "cache",
-      cache_hit: true,
-    });
-  }
 
   // Ensure Vision provider is configured before doing work
   const visionInfo = getActiveVisionProvider();
   if (!visionInfo.provider || !visionInfo.model) {
+    imageBuffer.fill(0);
     imageBuffer = null;
     return NextResponse.json(
       {
@@ -147,8 +129,8 @@ export async function POST(req: Request) {
       lang: scope.lang,
     });
   } catch (err) {
-    const msg = err instanceof Error ? err.message : String(err);
-    if (msg === "VISION_NOT_CONFIGURED") {
+    const isUnconfigured = err instanceof Error && err.message === "VISION_NOT_CONFIGURED";
+    if (isUnconfigured) {
       return NextResponse.json(
         {
           status: "error",
@@ -158,7 +140,9 @@ export async function POST(req: Request) {
         { status: 503 }
       );
     }
-    console.error("[VidyaSetu] Vision analysis failed:", msg);
+    console.error("[VidyaSetu] Vision analysis failed.", {
+      errorCode: err instanceof Error ? err.name : "UNKNOWN",
+    });
     return NextResponse.json(
       {
         status: "error",
@@ -168,6 +152,7 @@ export async function POST(req: Request) {
     );
   } finally {
     // Discard uploaded photo buffer immediately — never persist user images to disk or DB
+    imageBuffer?.fill(0);
     imageBuffer = null;
   }
 
@@ -273,9 +258,7 @@ export async function POST(req: Request) {
     model: analysis.model,
   };
 
-  if (analysis.readable && analysis.solution_markdown) {
-    await redisSetJson(cacheKey, responsePayload, 3600);
-  }
-
-  return NextResponse.json(responsePayload);
+  return NextResponse.json(responsePayload, {
+    headers: { "Cache-Control": "private, no-store" },
+  });
 }

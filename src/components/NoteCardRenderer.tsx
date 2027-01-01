@@ -1,8 +1,10 @@
 "use client";
 
 import { useMemo, useState } from "react";
-import { Download, Image, Minus, Plus, X } from "lucide-react";
+import NextImage from "next/image";
+import { Download, Image as ImageIcon, Minus, Plus, X } from "lucide-react";
 import { ShareMenu } from "./ShareMenu";
+import { useBackOverlay } from "@/lib/useBackOverlay";
 
 export interface NoteCardSection {
   title?: string;
@@ -158,6 +160,7 @@ export function NoteCardRenderer({
   const [pageIndex, setPageIndex] = useState(0);
   const [zoom, setZoom] = useState(1);
   const [error, setError] = useState("");
+  useBackOverlay(Boolean(pages), () => setPages(null));
   const shareText = useMemo(() => `${title}\n${sections.map((section) => section.text || section.bullets?.join("\n") || "").join("\n")}`, [sections, title]);
 
   async function openPreview() {
@@ -204,7 +207,7 @@ export function NoteCardRenderer({
           onClick={openPreview}
           className="inline-flex min-h-11 items-center gap-1.5 rounded-lg border border-indigo-200 bg-indigo-50 px-3 py-2 text-xs font-bold text-indigo-800 hover:bg-indigo-100"
         >
-          <Image className="h-4 w-4" /> {buttonLabel || "View as Image / Download PNG"}
+          <ImageIcon className="h-4 w-4" /> {buttonLabel || "View as Image / Download PNG"}
         </button>
       </div>
       {error && <p role="alert" className="text-xs text-rose-700">{error}</p>}
@@ -224,9 +227,12 @@ export function NoteCardRenderer({
               </div>
             </header>
             <div className="min-h-0 flex-1 overflow-auto bg-slate-100 p-3 text-center sm:p-5">
-              <img
+              <NextImage
                 src={pages[pageIndex].toDataURL("image/png")}
                 alt={`${title}, study card ${pageIndex + 1} of ${pages.length}`}
+                width={pages[pageIndex].width}
+                height={pages[pageIndex].height}
+                unoptimized
                 style={{ width: "100%", transform: `scale(${zoom})`, transformOrigin: "center top" }}
                 className="mx-auto h-auto max-w-none rounded-lg shadow-md"
               />

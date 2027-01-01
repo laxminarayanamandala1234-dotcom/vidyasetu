@@ -1,7 +1,8 @@
 "use client";
 
-import React, { useEffect, useState } from "react";
+import React, { useEffect, useRef, useState } from "react";
 import Link from "next/link";
+import { useRouter } from "next/navigation";
 import {
   AlertTriangle,
   Bell,
@@ -28,11 +29,15 @@ import { SyllabusWorkspace } from "@/components/SyllabusWorkspace";
 import { ThemeToggle } from "@/components/ThemeToggle";
 import { WeakTopicsPanel } from "@/components/WeakTopicsPanel";
 import type { StudentProfile, StudyPlanBlock, SyllabusMode, SyllabusSubject, WeakTopicItem } from "@/lib/types";
+import { useBackOverlay } from "@/lib/useBackOverlay";
+import { AUTH_LOGOUT_STORAGE_KEY } from "@/lib/auth-events";
 
 type TabId = "syllabus" | "planner" | "weak" | "chat" | "games" | "homework";
 
 export default function HomePage() {
+  const router = useRouter();
   const [booting, setBooting] = useState(true);
+  const [bootError, setBootError] = useState("");
   const [profile, setProfile] = useState<StudentProfile | null>(null);
   const [editingStream, setEditingStream] = useState(false);
 
@@ -44,22 +49,34 @@ export default function HomePage() {
   const [selectedTopicId, setSelectedTopicId] = useState("");
   const [activeNoteContext, setActiveNoteContext] = useState<ActiveNoteContextPayload | null>(null);
   const [queuedChatPrompt, setQueuedChatPrompt] = useState<string | null>(null);
+  const authGenerationRef = useRef(0);
+  useBackOverlay(editingStream, () => setEditingStream(false));
 
   const [blocks, setBlocks] = useState<StudyPlanBlock[]>([]);
   const [weakItems, setWeakItems] = useState<WeakTopicItem[]>([]);
+  useBackOverlay(activeTab === "homework", () => setActiveTab("syllabus"));
+  useBackOverlay(mobileSearchActive, () => setMobileSearchActive(false));
 
   async function loadSession() {
+    const generation = ++authGenerationRef.current;
     setBooting(true);
+    setBootError("");
     try {
-      const res = await fetch("/api/auth/session");
+      const res = await fetch("/api/auth/session", { cache: "no-store", credentials: "include" });
+      if (!res.ok) throw new Error("Could not verify your session. Please retry.");
       const data = (await res.json()) as { authenticated: boolean; profile: StudentProfile | null };
+      if (generation !== authGenerationRef.current) return;
       if (data.authenticated && data.profile) {
         setProfile(data.profile);
       } else {
         setProfile(null);
       }
+    } catch (error) {
+      if (generation === authGenerationRef.current) {
+        setBootError(error instanceof Error ? error.message : "Could not verify your session. Please retry.");
+      }
     } finally {
-      setBooting(false);
+      if (generation === authGenerationRef.current) setBooting(false);
     }
   }
 
@@ -124,8 +141,30 @@ export default function HomePage() {
       const updatedProfile = (event as CustomEvent<StudentProfile>).detail;
       if (updatedProfile?.userId) setProfile(updatedProfile);
     };
+    const handleCrossTabLogout = (event: StorageEvent) => {
+      if (event.key !== AUTH_LOGOUT_STORAGE_KEY) return;
+      authGenerationRef.current += 1;
+      setBooting(false);
+      setBootError("");
+      window.dispatchEvent(new Event("vidyasetu:profile-logged-out"));
+      setProfile(null);
+      setSubjects([]);
+      setBlocks([]);
+      setWeakItems([]);
+      setSelectedSubjectId("");
+      setSelectedTopicId("");
+      setActiveNoteContext(null);
+      setQueuedChatPrompt(null);
+      setActiveTab("syllabus");
+      setEditingStream(false);
+      setMobileSearchActive(false);
+    };
     window.addEventListener("vidyasetu:profile-updated", handleProfileUpdate);
-    return () => window.removeEventListener("vidyasetu:profile-updated", handleProfileUpdate);
+    window.addEventListener("storage", handleCrossTabLogout);
+    return () => {
+      window.removeEventListener("vidyasetu:profile-updated", handleProfileUpdate);
+      window.removeEventListener("storage", handleCrossTabLogout);
+    };
   }, []);
 
   useEffect(() => {
@@ -138,6 +177,7 @@ export default function HomePage() {
     if (!profile) return;
     const res = await fetch("/api/profile", {
       method: "PUT",
+      credentials: "include",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify(patch),
     });
@@ -155,7 +195,7 @@ export default function HomePage() {
     const [planRes, weakRes, profRes] = await Promise.all([
       fetch(`/api/planner?mode=${encodeURIComponent(mode)}`),
       fetch(`/api/weak-topics?mode=${encodeURIComponent(mode)}`),
-      fetch("/api/profile"),
+      fetch("/api/profile", { credentials: "include" }),
     ]);
     if (planRes.ok) {
       const d = (await planRes.json()) as { blocks: StudyPlanBlock[] };
@@ -188,18 +228,49 @@ export default function HomePage() {
   }
 
   async function handleLogout() {
-    await fetch("/api/auth/logout", { method: "POST" });
-    window.dispatchEvent(new Event("vidyasetu:profile-logged-out"));
-    setProfile(null);
-    setSubjects([]);
-    setBlocks([]);
-    setWeakItems([]);
+    const generation = ++authGenerationRef.current;
+    try {
+      const response = await fetch("/api/auth/logout", { method: "POST", credentials: "include" });
+      if (!response.ok) throw new Error("Logout could not be confirmed. Please try again.");
+      try {
+        localStorage.setItem(AUTH_LOGOUT_STORAGE_KEY, String(Date.now()));
+      } catch (storageError) {
+        console.error("Could not notify other tabs about logout.", storageError);
+      }
+      if (generation !== authGenerationRef.current) return;
+      window.dispatchEvent(new Event("vidyasetu:profile-logged-out"));
+      setProfile(null);
+      setSubjects([]);
+      setBlocks([]);
+      setWeakItems([]);
+      setSelectedSubjectId("");
+      setSelectedTopicId("");
+      setActiveNoteContext(null);
+      setQueuedChatPrompt(null);
+      setActiveTab("syllabus");
+      setMobileSearchActive(false);
+    } catch (error) {
+      if (generation === authGenerationRef.current) {
+        setBootError(error instanceof Error ? error.message : "Logout could not be confirmed. Please try again.");
+      }
+    }
   }
 
   if (booting) {
     return (
       <div className="flex min-h-dvh items-center justify-center text-sm font-medium text-slate-500">
         Loading VidyaSetu workspace...
+      </div>
+    );
+  }
+
+  if (bootError) {
+    return (
+      <div className="flex min-h-dvh flex-col items-center justify-center gap-3 px-4 text-center">
+        <p role="alert" className="text-sm font-medium text-rose-700">{bootError}</p>
+        <button type="button" onClick={() => void loadSession()} className="min-h-11 rounded-xl bg-indigo-600 px-4 text-sm font-bold text-white">
+          Retry
+        </button>
       </div>
     );
   }
@@ -501,7 +572,7 @@ export default function HomePage() {
           { label: "Home", icon: Home, action: () => { setActiveTab("syllabus"); setMobileSearchActive(false); }, active: activeTab === "syllabus" && !mobileSearchActive },
           { label: "Search", icon: Search, action: () => { setActiveTab("syllabus"); setMobileSearchActive(true); window.setTimeout(() => document.getElementById("search-panel")?.scrollIntoView({ behavior: "smooth", block: "start" }), 50); }, active: activeTab === "syllabus" && mobileSearchActive },
           { label: "Chat", icon: MessageSquareText, action: () => { setActiveTab("chat"); setMobileSearchActive(false); }, active: activeTab === "chat" },
-          { label: "Coding", icon: Code2, action: () => { setMobileSearchActive(false); window.location.href = "/coding"; }, active: false },
+          { label: "Coding", icon: Code2, action: () => { setMobileSearchActive(false); router.push("/coding"); }, active: false },
           { label: "Games", icon: Gamepad2, action: () => { setActiveTab("games"); setMobileSearchActive(false); }, active: activeTab === "games" },
         ].map(({ label, icon: Icon, action, active }) => (
           <button

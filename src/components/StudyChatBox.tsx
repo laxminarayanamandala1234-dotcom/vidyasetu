@@ -29,7 +29,6 @@ import {
   Send,
   Square,
   Trash2,
-  UserRound,
   X,
 } from "lucide-react";
 import type { ChatMessageItem, LanguageCode, SyllabusMode } from "@/lib/types";
@@ -40,6 +39,8 @@ import { SpeechControls } from "@/components/SpeechControls";
 import { stopSpeech, useSelectedSpeechLanguage } from "@/lib/speech";
 import { NoteCardRenderer } from "@/components/NoteCardRenderer";
 import { VideoExplanationButton } from "@/components/VideoExplanationButton";
+import { compressImageFile } from "@/lib/compress-image";
+import { useBackOverlay } from "@/lib/useBackOverlay";
 
 const MarkdownMath = dynamic(
   () => import("@/components/MarkdownMath").then((module) => module.MarkdownMath),
@@ -116,27 +117,7 @@ interface ChatPhoto {
 }
 
 async function compressChatPhoto(file: File, rotation: number): Promise<File> {
-  const url = URL.createObjectURL(file);
-  try {
-    const image = new window.Image();
-    image.src = url;
-    await image.decode();
-    const scale = Math.min(1, 1600 / Math.max(image.naturalWidth, image.naturalHeight));
-    const swap = rotation % 180 !== 0;
-    const canvas = document.createElement("canvas");
-    canvas.width = Math.max(1, Math.round((swap ? image.naturalHeight : image.naturalWidth) * scale));
-    canvas.height = Math.max(1, Math.round((swap ? image.naturalWidth : image.naturalHeight) * scale));
-    const context = canvas.getContext("2d");
-    if (!context) throw new Error("Image compression is unavailable in this browser.");
-    context.translate(canvas.width / 2, canvas.height / 2);
-    context.rotate((rotation * Math.PI) / 180);
-    context.drawImage(image, -image.naturalWidth * scale / 2, -image.naturalHeight * scale / 2, image.naturalWidth * scale, image.naturalHeight * scale);
-    const blob = await new Promise<Blob | null>((resolve) => canvas.toBlob(resolve, "image/jpeg", 0.82));
-    if (!blob) throw new Error("Could not compress this photo.");
-    return new File([blob], `${file.name.replace(/\.[^.]+$/, "") || "photo"}.jpg`, { type: "image/jpeg" });
-  } finally {
-    URL.revokeObjectURL(url);
-  }
+  return compressImageFile(file, { rotation, maxDimension: 1400, maxBytes: 600 * 1024 });
 }
 
 function normalizeChatExplanation(value: unknown): ChatExplanation | null {
@@ -693,6 +674,14 @@ export function StudyChatBox({
     cameraStreamRef.current = null;
     if (videoRef.current) videoRef.current.srcObject = null;
   }, []);
+
+  useBackOverlay(cameraOpen, () => {
+    stopChatCamera();
+    setCameraOpen(false);
+  });
+  useBackOverlay(attachmentMenuOpen, () => setAttachmentMenuOpen(false));
+  useBackOverlay(historyMobileOpen, () => setHistoryMobileOpen(false));
+  useBackOverlay(explanationMobileOpen, () => setExplanationMobileOpen(false));
 
   useEffect(() => {
     if (!cameraOpen) {
@@ -1744,7 +1733,7 @@ export function StudyChatBox({
         <div className={`mx-auto grid w-full max-w-3xl grid-cols-3 gap-2 px-2 pb-2 ${emptyChat ? "" : "border-t border-slate-100 bg-slate-50 px-3 pt-2"}`}>
           {photos.map((photo) => (
             <div key={photo.id} className="relative overflow-hidden rounded-xl border border-slate-200 bg-white">
-              <img src={photo.preview} alt={photo.file.name} className="h-24 w-full object-cover" style={{ transform: `rotate(${photo.rotation}deg)` }} />
+              <img src={photo.preview} alt={photo.file.name} className="h-24 w-full object-contain bg-slate-50" style={{ transform: `rotate(${photo.rotation}deg)` }} />
               <div className="absolute inset-x-1 bottom-1 flex justify-between">
                 <button type="button" onClick={() => setPhotos((items) => items.map((item) => item.id === photo.id ? { ...item, rotation: (item.rotation + 90) % 360 } : item))} aria-label="Rotate image 90 degrees" className="flex h-11 w-11 items-center justify-center rounded-full bg-white/95 shadow"><RotateCcw className="h-4 w-4" /></button>
                 <button type="button" onClick={() => removeChatPhoto(photo.id)} aria-label="Remove image" className="flex h-11 w-11 items-center justify-center rounded-full bg-white/95 text-rose-600 shadow"><Trash2 className="h-4 w-4" /></button>

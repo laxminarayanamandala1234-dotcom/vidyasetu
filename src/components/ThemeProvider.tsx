@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { ThemeContext, type ThemeMode } from "@/lib/theme-context";
+import { AUTH_LOGOUT_STORAGE_KEY } from "@/lib/auth-events";
 const THEME_STORAGE_KEY = (userId: string) => `vidyasetu:theme:${userId}`;
 
 function applyTheme(theme: ThemeMode) {
@@ -52,13 +53,18 @@ export function ThemeProvider({ children }: { children: React.ReactNode }) {
       if (profile?.userId) void loadUserTheme(profile.userId);
     };
     const handleProfileLogout = () => { void loadUserTheme("guest"); };
+    const handleCrossTabLogout = (event: StorageEvent) => {
+      if (event.key === AUTH_LOGOUT_STORAGE_KEY) handleProfileLogout();
+    };
     void loadUserTheme();
     window.addEventListener("vidyasetu:profile-updated", handleProfileUpdate);
     window.addEventListener("vidyasetu:profile-logged-out", handleProfileLogout);
+    window.addEventListener("storage", handleCrossTabLogout);
     return () => {
       active = false;
       window.removeEventListener("vidyasetu:profile-updated", handleProfileUpdate);
       window.removeEventListener("vidyasetu:profile-logged-out", handleProfileLogout);
+      window.removeEventListener("storage", handleCrossTabLogout);
     };
   }, []);
 

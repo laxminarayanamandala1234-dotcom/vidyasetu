@@ -1,5 +1,5 @@
 import { NextResponse } from "next/server";
-import { getAuthenticatedUserId, getProfileByUserId } from "@/lib/auth";
+import { getAuthenticatedUserId, getOrCreateProfileByUserId } from "@/lib/auth";
 import { getDb } from "@/lib/db";
 import {
   BTECH_BRANCHES,
@@ -12,34 +12,38 @@ export async function GET() {
   const userId = await getAuthenticatedUserId();
   if (!userId) return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
 
-  const profile = getProfileByUserId(userId);
-  if (!profile) return NextResponse.json({ error: "Profile not found" }, { status: 404 });
-  const db = getDb();
-  const chatCount = db
-    .prepare(
-      `SELECT COUNT(DISTINCT CASE
-        WHEN instr(stream_key, ':chat:') > 0
-          THEN substr(stream_key, instr(stream_key, ':chat:') + 6)
-        ELSE stream_key
-       END) AS total
-       FROM chat_messages
-       WHERE user_id = ?`
-    )
-    .get(userId) as { total: number };
-  const savedNoteCount = db
-    .prepare("SELECT COUNT(*) AS total FROM saved_notes WHERE user_id = ?")
-    .get(userId) as { total: number };
+  try {
+    const profile = getOrCreateProfileByUserId(userId);
+    const db = getDb();
+    const chatCount = db
+      .prepare(
+        `SELECT COUNT(DISTINCT CASE
+          WHEN instr(stream_key, ':chat:') > 0
+            THEN substr(stream_key, instr(stream_key, ':chat:') + 6)
+          ELSE stream_key
+         END) AS total
+         FROM chat_messages
+         WHERE user_id = ?`
+      )
+      .get(userId) as { total: number };
+    const savedNoteCount = db
+      .prepare("SELECT COUNT(*) AS total FROM saved_notes WHERE user_id = ?")
+      .get(userId) as { total: number };
 
-  return NextResponse.json(
-    {
-      profile,
-      activity: {
-        totalChats: Number(chatCount.total),
-        savedNotes: Number(savedNoteCount.total),
+    return NextResponse.json(
+      {
+        profile,
+        activity: {
+          totalChats: Number(chatCount.total),
+          savedNotes: Number(savedNoteCount.total),
+        },
       },
-    },
-    { headers: { "Cache-Control": "private, no-store" } }
-  );
+      { headers: { "Cache-Control": "private, no-store" } }
+    );
+  } catch (error) {
+    console.error("[VidyaSetu] Failed to load profile:", error);
+    return NextResponse.json({ error: "Your profile could not be loaded. Please retry." }, { status: 500 });
+  }
 }
 
 export async function PUT(req: Request) {
@@ -57,8 +61,13 @@ export async function PUT(req: Request) {
     return NextResponse.json({ error: "Invalid JSON body." }, { status: 400 });
   }
 
-  const existing = getProfileByUserId(userId);
-  if (!existing) return NextResponse.json({ error: "Profile not found" }, { status: 404 });
+  let existing: StudentProfile;
+  try {
+    existing = getOrCreateProfileByUserId(userId);
+  } catch (error) {
+    console.error("[VidyaSetu] Failed to initialize profile for update:", error);
+    return NextResponse.json({ error: "Your profile could not be loaded. Please retry." }, { status: 500 });
+  }
 
   const readText = (key: string, current: string, limit: number): string => {
     const value = body[key];
@@ -191,7 +200,7 @@ export async function PUT(req: Request) {
     db.prepare("UPDATE users SET full_name = ? WHERE id = ?").run(nextProfile.fullName, userId);
 
     return NextResponse.json(
-      { ok: true, profile: getProfileByUserId(userId) },
+      { ok: true, profile: getOrCreateProfileByUserId(userId) },
       { headers: { "Cache-Control": "private, no-store" } }
     );
   } catch (error) {

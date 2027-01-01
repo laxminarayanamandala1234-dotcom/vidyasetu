@@ -163,26 +163,7 @@ function getClientIp(req: Request): string {
 }
 
 async function checkRunRateLimit(key: string): Promise<{ allowed: boolean; retryAfterSeconds: number }> {
-  const redis = getRedisClient();
-  if (redis) {
-    const count = await withTimeout(
-      (async () => {
-        const redisKey = `ratelimit:coderun:${key}`;
-        const n = await redis.incr(redisKey);
-        if (n === 1) void redis.expire(redisKey, 60);
-        return n;
-      })(),
-      REDIS_OP_TIMEOUT_MS,
-      null
-    );
-    if (typeof count === "number") {
-      if (count > RATE_LIMIT_MAX) {
-        return { allowed: false, retryAfterSeconds: 60 };
-      }
-      return { allowed: true, retryAfterSeconds: 0 };
-    }
-  }
-  const local = checkRateLimit(`coderun:${key}`, RATE_LIMIT_MAX, RATE_LIMIT_WINDOW_MS);
+  const local = await checkRateLimit(`coderun:${key}`, RATE_LIMIT_MAX, RATE_LIMIT_WINDOW_MS);
   return { allowed: local.allowed, retryAfterSeconds: local.retryAfterSeconds };
 }
 

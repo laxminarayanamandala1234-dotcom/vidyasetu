@@ -2,12 +2,14 @@
 
 import { useEffect, useRef, useState } from "react";
 import dynamic from "next/dynamic";
+import Image from "next/image";
 import { Camera, ImagePlus, Loader2, RotateCcw, Trash2 } from "lucide-react";
 import type { LanguageCode, StudentProfile, SyllabusMode } from "@/lib/types";
 import { useSelectedSpeechLanguage } from "@/lib/speech";
 import { NoteCardRenderer, type NoteCardSection } from "@/components/NoteCardRenderer";
 import { VideoExplanationButton } from "@/components/VideoExplanationButton";
 import { describeProfileCurriculum } from "@/data/academic-catalog";
+import { compressImageFile } from "@/lib/compress-image";
 
 const MarkdownMath = dynamic(
   () => import("@/components/MarkdownMath").then((module) => module.MarkdownMath),
@@ -48,33 +50,6 @@ const LANGUAGES: { code: LanguageCode; label: string }[] = [
   { code: "kn", label: "Kannada" },
   { code: "ml", label: "Malayalam" },
 ];
-
-async function prepareImage(file: File, rotation: number): Promise<File> {
-  const source = URL.createObjectURL(file);
-  try {
-    const image = new Image();
-    image.src = source;
-    await image.decode();
-    const rotated = rotation % 180 !== 0;
-    const sourceWidth = image.naturalWidth;
-    const sourceHeight = image.naturalHeight;
-    const scale = Math.min(1, 1600 / Math.max(sourceWidth, sourceHeight));
-    const canvas = document.createElement("canvas");
-    canvas.width = Math.max(1, Math.round((rotated ? sourceHeight : sourceWidth) * scale));
-    canvas.height = Math.max(1, Math.round((rotated ? sourceWidth : sourceHeight) * scale));
-    const context = canvas.getContext("2d");
-    if (!context) throw new Error("Image processing is unavailable in this browser.");
-    context.translate(canvas.width / 2, canvas.height / 2);
-    context.rotate((rotation * Math.PI) / 180);
-    context.drawImage(image, -sourceWidth * scale / 2, -sourceHeight * scale / 2, sourceWidth * scale, sourceHeight * scale);
-    const blob = await new Promise<Blob | null>((resolve) => canvas.toBlob(resolve, "image/jpeg", 0.82));
-    if (!blob) throw new Error("Could not compress this homework photo.");
-    const name = file.name.replace(/\.[^.]+$/, "") || "homework";
-    return new File([blob], `${name}.jpg`, { type: "image/jpeg" });
-  } finally {
-    URL.revokeObjectURL(source);
-  }
-}
 
 function getProfileScope(profile: StudentProfile, mode: SyllabusMode): Record<string, string> {
   return {
@@ -117,31 +92,76 @@ export function HomeworkSolver({
   const [result, setResult] = useState<HomeworkResult | null>(null);
   const [error, setError] = useState("");
   const [loading, setLoading] = useState(false);
+  const [processingImages, setProcessingImages] = useState(false);
   const galleryRef = useRef<HTMLInputElement | null>(null);
   const cameraRef = useRef<HTMLInputElement | null>(null);
+  const solveAbortRef = useRef<AbortController | null>(null);
+  const solveInFlightRef = useRef(false);
+  const processingImagesRef = useRef(false);
   const imagesRef = useRef(images);
   imagesRef.current = images;
   const scope = getProfileScope(profile, syllabusMode);
 
-  useEffect(() => () => imagesRef.current.forEach((image) => URL.revokeObjectURL(image.preview)), []);
+  useEffect(() => () => {
+    imagesRef.current.forEach((image) => URL.revokeObjectURL(image.preview));
+    solveAbortRef.current?.abort();
+  }, []);
 
-  function addImages(files: FileList | null) {
-    if (!files?.length) return;
-    const accepted = Array.from(files).filter((file) => ["image/jpeg", "image/png", "image/webp"].includes(file.type));
-    const additions = accepted.slice(0, Math.max(0, 3 - images.length)).map((file) => ({
-      id: crypto.randomUUID(),
-      file,
-      preview: URL.createObjectURL(file),
-      rotation: 0,
-    }));
-    setError(
-      accepted.length !== files.length
-        ? "Only JPEG, PNG, and WebP photos are supported."
-        : accepted.length > additions.length
-          ? "Up to 3 homework photos can be attached."
-          : ""
-    );
-    setImages((previous) => [...previous, ...additions].slice(0, 3));
+  async function addImages(files: FileList | File[]) {
+    if (!files.length || processingImagesRef.current) return;
+    const candidates = Array.from(files);
+    const supported = candidates.filter((file) => ["image/jpeg", "image/png", "image/webp"].includes(file.type));
+    const availableSlots = Math.max(0, 3 - images.length);
+    if (!supported.length) {
+      setError("Choose a JPG, PNG, or WebP image. If pasting, copy the image itself first.");
+      return;
+    }
+    if (!availableSlots) {
+      setError("Up to 3 homework photos can be attached.");
+      return;
+    }
+
+    const additions: HomeworkImage[] = [];
+    processingImagesRef.current = true;
+    setProcessingImages(true);
+    setError("");
+    try {
+      for (const file of supported.slice(0, availableSlots)) {
+        if (file.size > 25 * 1024 * 1024) {
+          throw new Error("This photo is too large to process. Crop it or choose a smaller image.");
+        }
+        const compressed = await compressImageFile(file);
+        additions.push({
+          id: crypto.randomUUID(),
+          file: compressed,
+          preview: URL.createObjectURL(compressed),
+          rotation: 0,
+        });
+      }
+      setImages((previous) => [...previous, ...additions].slice(0, 3));
+      if (supported.length !== candidates.length) {
+        setError("Some files were skipped. Only JPG, PNG, and WebP photos are supported.");
+      } else if (supported.length > availableSlots) {
+        setError("Only the first available photo slots were added; up to 3 photos can be attached.");
+      }
+    } catch (imageError) {
+      additions.forEach((image) => URL.revokeObjectURL(image.preview));
+      setError(imageError instanceof Error ? imageError.message : "Could not prepare this photo. Try another image.");
+    } finally {
+      processingImagesRef.current = false;
+      setProcessingImages(false);
+    }
+  }
+
+  function handlePaste(event: React.ClipboardEvent<HTMLFormElement>) {
+    const files = Array.from(event.clipboardData.items)
+      .filter((item) => item.kind === "file" && item.type.startsWith("image/"))
+      .map((item) => item.getAsFile())
+      .filter((file): file is File => file !== null);
+    if (files.length) {
+      event.preventDefault();
+      void addImages(files);
+    }
     setResult(null);
   }
 
@@ -153,7 +173,8 @@ export function HomeworkSolver({
 
   async function solve(event: React.FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (loading || (!text.trim() && images.length === 0)) return;
+    if (solveInFlightRef.current || loading || processingImagesRef.current || (!text.trim() && images.length === 0)) return;
+    solveInFlightRef.current = true;
     setLoading(true);
     setError("");
     setResult(null);
@@ -163,8 +184,18 @@ export function HomeworkSolver({
       form.append("questionSelector", selector === "Custom" ? customSelector.trim() || "All questions" : selector);
       form.append("language", language);
       Object.entries(scope).forEach(([key, value]) => form.append(key, value));
-      for (const image of images) form.append("images", await prepareImage(image.file, image.rotation), image.file.name);
-      const response = await fetch("/api/homework/solve", { method: "POST", body: form });
+      for (const image of images) {
+        const prepared = image.rotation ? await compressImageFile(image.file, { rotation: image.rotation }) : image.file;
+        form.append("images", prepared, prepared.name);
+      }
+      const totalImageBytes = images.reduce((total, image) => total + image.file.size, 0);
+      if (totalImageBytes >= 2 * 1024 * 1024) {
+        throw new Error("The prepared photos exceed 2 MB. Remove a photo or choose a smaller crop.");
+      }
+      const controller = new AbortController();
+      solveAbortRef.current?.abort();
+      solveAbortRef.current = controller;
+      const response = await fetch("/api/homework/solve", { method: "POST", body: form, signal: controller.signal });
       const payload = (await response.json()) as HomeworkResult & { error?: string };
       if (!response.ok) throw new Error(payload.error || `Homework solve failed (HTTP ${response.status}).`);
       if (!payload || typeof payload.readable !== "boolean" || !Array.isArray(payload.questions_detected) || typeof payload.summary_note !== "string") {
@@ -174,6 +205,7 @@ export function HomeworkSolver({
     } catch (solveError) {
       setError(solveError instanceof Error ? solveError.message : "Could not solve this homework. Please retry.");
     } finally {
+      solveInFlightRef.current = false;
       setLoading(false);
     }
   }
@@ -210,7 +242,7 @@ export function HomeworkSolver({
         <p className="mt-1 text-sm text-slate-600">Upload a page or paste problems. VidyaSetu solves every readable question and flags anything that needs a clearer photo.</p>
       </header>
 
-      <form onSubmit={(event) => void solve(event)} className="space-y-4 rounded-2xl border border-slate-200 bg-white p-4 shadow-sm sm:p-6">
+      <form onSubmit={(event) => void solve(event)} onPaste={handlePaste} className="space-y-4 rounded-2xl border border-slate-200 bg-white p-4 shadow-sm sm:p-6">
         <div className="grid gap-3 sm:grid-cols-2">
           <label className="text-xs font-bold text-slate-700">
             Response language
@@ -231,19 +263,19 @@ export function HomeworkSolver({
           <textarea value={text} onChange={(event) => setText(event.target.value)} rows={5} placeholder="Type or paste homework problems here…" className="mt-1 block min-h-32 w-full rounded-xl border border-slate-300 px-3 py-3 font-normal leading-relaxed" />
         </label>
 
-        <input ref={galleryRef} type="file" accept="image/jpeg,image/png,image/webp" multiple className="hidden" onChange={(event) => { addImages(event.target.files); event.currentTarget.value = ""; }} />
-        <input ref={cameraRef} type="file" accept="image/*" capture="environment" multiple className="hidden" onChange={(event) => { addImages(event.target.files); event.currentTarget.value = ""; }} />
+        <input ref={galleryRef} type="file" accept="image/*" multiple className="hidden" onChange={(event) => { void addImages(Array.from(event.target.files || [])); event.currentTarget.value = ""; }} />
+        <input ref={cameraRef} type="file" accept="image/*" capture="environment" multiple className="hidden" onChange={(event) => { void addImages(Array.from(event.target.files || [])); event.currentTarget.value = ""; }} />
         <div className="flex flex-wrap gap-2">
           <button type="button" onClick={() => cameraRef.current?.click()} className="inline-flex min-h-11 items-center gap-2 rounded-xl border border-slate-300 px-3 text-xs font-bold text-slate-700"><Camera className="h-4 w-4" /> Camera</button>
           <button type="button" onClick={() => galleryRef.current?.click()} className="inline-flex min-h-11 items-center gap-2 rounded-xl border border-slate-300 px-3 text-xs font-bold text-slate-700"><ImagePlus className="h-4 w-4" /> Gallery</button>
-          <span className="self-center text-xs text-slate-500">{images.length}/3 photos • photos are processed ephemerally</span>
+          <span className="self-center text-xs text-slate-500">{processingImages ? "Preparing photos…" : `${images.length}/3 photos • compressed on this device`}</span>
         </div>
         {images.length > 0 && (
           <div className="grid grid-cols-2 gap-2 sm:grid-cols-3">
             {images.map((image) => (
               <div key={image.id} className="relative overflow-hidden rounded-xl border border-slate-200">
                 {/* The local object URL exists only while this component is mounted. */}
-                <img src={image.preview} alt={image.file.name} className="h-32 w-full object-cover" style={{ transform: `rotate(${image.rotation}deg)` }} />
+                <Image src={image.preview} alt={image.file.name} width={320} height={128} unoptimized className="h-32 w-full bg-slate-50 object-contain" style={{ transform: `rotate(${image.rotation}deg)` }} />
                 <div className="absolute inset-x-1 bottom-1 flex justify-between">
                   <button type="button" onClick={() => setImages((items) => items.map((item) => item.id === image.id ? { ...item, rotation: (item.rotation + 90) % 360 } : item))} aria-label="Rotate image 90 degrees" className="flex h-10 w-10 items-center justify-center rounded-full bg-white/95 shadow"><RotateCcw className="h-4 w-4" /></button>
                   <button type="button" onClick={() => removeImage(image.id)} aria-label="Remove homework photo" className="flex h-10 w-10 items-center justify-center rounded-full bg-white/95 text-rose-600 shadow"><Trash2 className="h-4 w-4" /></button>
@@ -253,7 +285,7 @@ export function HomeworkSolver({
           </div>
         )}
         {error && <p role="alert" className="rounded-lg bg-rose-50 p-3 text-sm text-rose-800">{error}</p>}
-        <button type="submit" disabled={loading || (!text.trim() && images.length === 0)} className="inline-flex min-h-12 w-full items-center justify-center gap-2 rounded-xl bg-indigo-600 px-4 text-sm font-bold text-white hover:bg-indigo-700 disabled:opacity-50 sm:w-auto">
+        <button type="submit" disabled={loading || processingImages || (!text.trim() && images.length === 0)} className="inline-flex min-h-12 w-full items-center justify-center gap-2 rounded-xl bg-indigo-600 px-4 text-sm font-bold text-white hover:bg-indigo-700 disabled:opacity-50 sm:w-auto">
           {loading ? <><Loader2 className="h-4 w-4 animate-spin" /> Solving every readable question…</> : "Solve Homework"}
         </button>
       </form>

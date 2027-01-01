@@ -1,8 +1,12 @@
 import { getSupabaseAdmin, normalizeScopeBoard, normalizeScopeClassOrYear } from "./supabase";
+import {
+  BTECH_BRANCHES,
+  COMPETITIVE_EXAM_DEFINITIONS,
+  ENGINEERING_REGULATION_OPTIONS,
+  INTER_GROUPS,
+} from "@/data/academic-catalog";
 import type {
-  CompetitiveTrack,
   InterBoard,
-  InterGroup,
   SchoolBoard,
   StreamType,
   StudentProfile,
@@ -46,6 +50,10 @@ function normalizeCacheSegment(val: string): string {
   return val.trim().toLowerCase().replace(/[^a-z0-9._-]+/g, "_") || "_";
 }
 
+function isOneOf<T extends string>(value: string, options: readonly T[]): value is T {
+  return (options as readonly string[]).includes(value);
+}
+
 export function resolveSearchScope(
   getter: (key: string) => string | null | undefined,
   profile?: StudentProfile | null
@@ -69,6 +77,7 @@ export function resolveSearchScope(
 
   const requestedSchoolBoard = cleanParam(getter("schoolBoard")).toUpperCase();
   const normalizedRawBoard = rawBoard.toUpperCase().replace(/-/g, "_");
+  const profileSchoolBoard = profile?.schoolBoard || "TS";
   const schoolBoard: SchoolBoard =
     requestedSchoolBoard === "CBSE" || normalizedRawBoard === "CBSE"
       ? "CBSE"
@@ -78,31 +87,81 @@ export function resolveSearchScope(
           ? "AP"
           : requestedSchoolBoard === "TS" || normalizedRawBoard === "TG_SCERT"
             ? "TS"
-            : profile?.schoolBoard || "TS";
+            : isOneOf(profileSchoolBoard, ["TS", "AP", "CBSE", "ICSE"])
+              ? profileSchoolBoard
+              : "TS";
 
-  const interBoard: InterBoard =
+  const interBoardCandidate =
     cleanParam(getter("interBoard")).toUpperCase() === "BIEAP" || rawBoard.toUpperCase() === "BIEAP"
       ? "BIEAP"
       : cleanParam(getter("interBoard")).toUpperCase() === "TGBIE" || rawBoard.toUpperCase() === "TGBIE"
       ? "TGBIE"
       : profile?.interBoard || "TGBIE";
+  const interBoard: InterBoard = isOneOf(interBoardCandidate, ["BIEAP", "TGBIE"]) ? interBoardCandidate : "TGBIE";
 
+  const requestedInterGroup = cleanParam(getter("interGroup")).toUpperCase();
+  const requestedEngRegulation = cleanParam(getter("engRegulation"));
+  const requestedEngBranch = cleanParam(getter("engBranch")).toUpperCase();
+  const requestedCompetitiveTrack = cleanParam(getter("competitiveTrack")).toLowerCase();
+  const requestedSchoolClass = cleanParam(getter("schoolClass") || (streamType === "school" ? rawClassOrYear : ""));
+  const requestedInterYear = cleanParam(getter("interYear") || (streamType === "inter" ? rawClassOrYear : ""));
+  const requestedEngYear = cleanParam(getter("engYear") || (streamType === "engineering" ? rawClassOrYear : ""));
+  const requestedEngSemester = cleanParam(getter("engSemester") || rawSemester);
+  const competitiveTrackCandidate =
+    requestedCompetitiveTrack || (mode === "competitive" ? rawClassOrYear.toLowerCase() : "");
+  const competitiveTracks = ["none", ...COMPETITIVE_EXAM_DEFINITIONS.map((exam) => exam.track)] as const;
+  const profileSchoolClass = profile?.schoolClass || "";
+  const profileInterYear = profile?.interYear || "";
+  const profileInterGroup = profile?.interGroup || "";
+  const profileEngRegulation = profile?.engRegulation || "";
+  const profileEngYear = profile?.engYear || "";
+  const profileEngSemester = profile?.engSemester || "";
+  const profileEngBranch = profile?.engBranch || "";
+  const profileCompetitiveTrack = profile?.competitiveTrack || "";
   const effectiveProfile = {
     stream: streamType,
     schoolBoard,
-    schoolClass: cleanParam(getter("schoolClass") || (streamType === "school" ? rawClassOrYear : "")) || profile?.schoolClass || "10",
+    schoolClass: isOneOf(requestedSchoolClass, ["5", "6", "7", "8", "9", "10"])
+      ? requestedSchoolClass
+      : isOneOf(profileSchoolClass, ["5", "6", "7", "8", "9", "10"])
+        ? profileSchoolClass
+        : "10",
     interBoard,
-    interYear: cleanParam(getter("interYear") || (streamType === "inter" ? rawClassOrYear : "")) || profile?.interYear || "1",
-    interGroup: (cleanParam(getter("interGroup")).toUpperCase() as InterGroup) || profile?.interGroup || "MPC",
-    engRegulation: cleanParam(getter("engRegulation")) || profile?.engRegulation || "JNTUH-R25",
-    engYear: cleanParam(getter("engYear") || (streamType === "engineering" ? rawClassOrYear : "")) || profile?.engYear || "1",
-    engSemester: cleanParam(getter("engSemester") || rawSemester) || profile?.engSemester || "1",
-    engBranch: cleanParam(getter("engBranch")) || profile?.engBranch || "CSE",
-    competitiveTrack:
-      (cleanParam(getter("competitiveTrack")).toLowerCase() as CompetitiveTrack) ||
-      (mode === "competitive" && rawClassOrYear
-        ? (rawClassOrYear.toLowerCase() as CompetitiveTrack)
-        : profile?.competitiveTrack || "none"),
+    interYear: isOneOf(requestedInterYear, ["1", "2"])
+      ? requestedInterYear
+      : isOneOf(profileInterYear, ["1", "2"])
+        ? profileInterYear
+        : "1",
+    interGroup: isOneOf(requestedInterGroup, INTER_GROUPS)
+      ? requestedInterGroup
+      : isOneOf(profileInterGroup, INTER_GROUPS)
+        ? profileInterGroup
+        : "MPC",
+    engRegulation: ENGINEERING_REGULATION_OPTIONS.some((option) => option.value === requestedEngRegulation)
+      ? requestedEngRegulation
+      : ENGINEERING_REGULATION_OPTIONS.some((option) => option.value === profileEngRegulation)
+        ? profileEngRegulation
+        : "JNTUH-R25",
+    engYear: isOneOf(requestedEngYear, ["1", "2", "3", "4"])
+      ? requestedEngYear
+      : isOneOf(profileEngYear, ["1", "2", "3", "4"])
+        ? profileEngYear
+        : "1",
+    engSemester: isOneOf(requestedEngSemester, ["1", "2"])
+      ? requestedEngSemester
+      : isOneOf(profileEngSemester, ["1", "2"])
+        ? profileEngSemester
+        : "1",
+    engBranch: isOneOf(requestedEngBranch, BTECH_BRANCHES)
+      ? requestedEngBranch
+      : isOneOf(profileEngBranch, BTECH_BRANCHES)
+        ? profileEngBranch
+        : "CSE",
+    competitiveTrack: isOneOf(competitiveTrackCandidate, competitiveTracks)
+      ? competitiveTrackCandidate
+      : isOneOf(profileCompetitiveTrack, competitiveTracks)
+        ? profileCompetitiveTrack
+        : "none",
   };
 
   const board = normalizeScopeBoard({
@@ -125,13 +184,12 @@ export function resolveSearchScope(
   });
 
   const semester =
-    rawSemester ||
-    (mode === "academic" && effectiveProfile.stream === "engineering" ? effectiveProfile.engSemester : "");
+    mode === "academic" && effectiveProfile.stream === "engineering"
+      ? (isOneOf(rawSemester, ["1", "2"]) ? rawSemester : effectiveProfile.engSemester)
+      : "";
 
   const stream =
-    rawStream && rawStream !== "school" && rawStream !== "inter" && rawStream !== "engineering"
-      ? rawStream
-      : mode === "competitive"
+    mode === "competitive"
       ? "competitive"
       : effectiveProfile.stream === "inter"
       ? effectiveProfile.interGroup

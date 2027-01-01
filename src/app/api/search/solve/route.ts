@@ -5,7 +5,7 @@ import {
   getAvailableChatProviders,
   runStreamingChatWithFallback,
 } from "@/lib/chat-stream";
-import { checkRateLimit } from "@/lib/rate-limit";
+import { checkRateLimit, getClientIp } from "@/lib/rate-limit";
 import { isLikelyMathQuestion } from "@/lib/math-question";
 import { resolveSearchScope } from "@/lib/search-helpers";
 import type { LanguageCode } from "@/lib/types";
@@ -19,7 +19,7 @@ const LANGUAGE_CODES = new Set<LanguageCode>([
 
 export async function POST(req: Request) {
   const userId = await getAuthenticatedUserId();
-  const rate = checkRateLimit(`math-solve:${userId || "anon"}`, 8, 60 * 1000);
+  const rate = await checkRateLimit(`math-solve:${userId || getClientIp(req)}`, 8, 60 * 1000);
   if (!rate.allowed) {
     return NextResponse.json(
       { error: `Math solution limit reached. Retry in ${rate.retryAfterSeconds}s.` },

@@ -65,6 +65,7 @@ import { FilenameModal, InfoModal, type InfoModalType } from "@/components/Codin
 import { ExtensionsPanel } from "@/components/ExtensionsPanel";
 import { ProgramFinderPanel } from "@/components/ProgramFinderPanel";
 import { XmlJsonTree } from "@/components/XmlJsonTree";
+import { useBackOverlay } from "@/lib/useBackOverlay";
 
 const MonacoEditor = dynamic(() => import("@monaco-editor/react"), {
   ssr: false,
@@ -214,6 +215,11 @@ export function CodingLab({ userId, userName, scopeLabel }: CodingLabProps) {
   const [tutorLoading, setTutorLoading] = useState(false);
   const [tutorText, setTutorText] = useState("");
   const [tutorError, setTutorError] = useState<string | null>(null);
+  useBackOverlay(mobileSidebarOpen, () => setMobileSidebarOpen(false));
+  useBackOverlay(commandOpen, () => setCommandOpen(false));
+  useBackOverlay(fileModal.open, () => setFileModal((current) => ({ ...current, open: false })));
+  useBackOverlay(infoModal !== null, () => setInfoModal(null));
+  useBackOverlay(tutorOpen, () => setTutorOpen(false));
 
   // Refs
   const fileInputRef = useRef<HTMLInputElement | null>(null);

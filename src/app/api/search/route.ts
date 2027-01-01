@@ -1,7 +1,7 @@
 import { NextResponse } from "next/server";
 import { getAuthenticatedUserId, getProfileByUserId } from "@/lib/auth";
 import { getTopicNoteContent } from "@/data/notes-content";
-import { checkRateLimit } from "@/lib/rate-limit";
+import { checkRateLimit, getClientIp } from "@/lib/rate-limit";
 import { redisGetJson, redisSetJson } from "@/lib/redis";
 import {
   buildSearchCacheKey,
@@ -32,7 +32,7 @@ export async function GET(req: Request) {
   }
 
   const userId = await getAuthenticatedUserId();
-  const rate = checkRateLimit(`search:${userId || "anon"}`, 30, 60 * 1000);
+  const rate = await checkRateLimit(`search:${userId || getClientIp(req)}`, 30, 60 * 1000);
   if (!rate.allowed) {
     return NextResponse.json(
       { status: "error", error: `Search rate limit reached. Retry in ${rate.retryAfterSeconds}s.` },

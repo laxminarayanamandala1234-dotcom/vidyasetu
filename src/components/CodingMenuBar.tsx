@@ -1,7 +1,7 @@
 "use client";
 
 import React, { useEffect, useRef, useState } from "react";
-import Link from "next/link";
+import { useSafeBack } from "@/lib/useSafeBack";
 import {
   ArrowLeft,
   ArrowRight,
@@ -58,6 +58,7 @@ export function CodingMenuBar({
   const [openMenuId, setOpenMenuId] = useState<string | null>(null);
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const barRef = useRef<HTMLDivElement | null>(null);
+  const safeBack = useSafeBack();
 
   useEffect(() => {
     const onPointerDown = (e: MouseEvent) => {
@@ -140,8 +141,9 @@ export function CodingMenuBar({
     >
       {/* Left: Logo + Menus */}
       <div className="flex min-w-0 items-center gap-0.5">
-        <Link
-          href="/"
+        <button
+          type="button"
+          onClick={safeBack}
           title="Back to VidyaSetu Home"
           className={`mr-1 inline-flex h-6 shrink-0 items-center gap-1 rounded px-1.5 text-[11px] font-extrabold transition ${
             isDark ? "text-indigo-300 hover:bg-slate-800" : "text-indigo-700 hover:bg-slate-200"
@@ -149,7 +151,7 @@ export function CodingMenuBar({
         >
           <Code2 className="h-3.5 w-3.5" />
           <span className="hidden xl:inline">VidyaSetu</span>
-        </Link>
+        </button>
 
         {/* Desktop full menus */}
         <nav className="hidden items-center gap-0.5 lg:flex" aria-label="Coding Lab menu bar">

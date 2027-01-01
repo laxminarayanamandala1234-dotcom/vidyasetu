@@ -17,6 +17,7 @@ import {
 } from "lucide-react";
 import type { LanguageCode, StudentProfile } from "@/lib/types";
 import { persistSelectedSpeechLanguage } from "@/lib/speech";
+import { useSafeBack } from "@/lib/useSafeBack";
 
 interface ProfileForm {
   fullName: string;
@@ -109,6 +110,7 @@ async function compressAvatar(file: File): Promise<string> {
 }
 
 export default function ProfilePage() {
+  const safeBack = useSafeBack();
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const [profile, setProfile] = useState<StudentProfile | null>(null);
   const [form, setForm] = useState<ProfileForm | null>(null);
@@ -121,22 +123,36 @@ export default function ProfilePage() {
     savedPrograms: 0,
   });
   const [loading, setLoading] = useState(true);
+  const [authStatus, setAuthStatus] = useState<"loading" | "ready" | "signed-out" | "error">("loading");
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [toast, setToast] = useState<string | null>(null);
+  const [reloadCount, setReloadCount] = useState(0);
 
   useEffect(() => {
     let active = true;
     async function loadProfile() {
       setLoading(true);
+      setAuthStatus("loading");
       setError(null);
       try {
-        const response = await fetch("/api/profile", { cache: "no-store" });
+        const response = await fetch("/api/profile", {
+          cache: "no-store",
+          credentials: "include",
+        });
         const data = (await response.json()) as {
           profile?: StudentProfile;
           activity?: { totalChats?: number; savedNotes?: number };
           error?: string;
         };
+        if (response.status === 401) {
+          if (active) {
+            setProfile(null);
+            setForm(null);
+            setAuthStatus("signed-out");
+          }
+          return;
+        }
         if (!response.ok || !data.profile) {
           throw new Error(data.error || "Could not load your profile.");
         }
@@ -148,6 +164,7 @@ export default function ProfilePage() {
           totalChats: Number(data.activity?.totalChats || 0),
           savedNotes: Number(data.activity?.savedNotes || 0),
         }));
+        setAuthStatus("ready");
 
         const avatarKey = `vidyasetu:profile:avatar:${data.profile.userId}`;
         const runCountKey = `vidyasetu:coding:runs:${data.profile.userId}`;
@@ -166,7 +183,10 @@ export default function ProfilePage() {
           setError("Profile loaded, but some local activity data could not be read.");
         }
       } catch (loadError) {
-        if (active) setError(loadError instanceof Error ? loadError.message : "Could not load your profile.");
+        if (active) {
+          setError(loadError instanceof Error ? loadError.message : "Could not load your profile.");
+          setAuthStatus("error");
+        }
       } finally {
         if (active) setLoading(false);
       }
@@ -176,7 +196,7 @@ export default function ProfilePage() {
     return () => {
       active = false;
     };
-  }, []);
+  }, [reloadCount]);
 
   function updateField<K extends keyof ProfileForm>(key: K, value: ProfileForm[K]) {
     setForm((current) => (current ? { ...current, [key]: value } : current));
@@ -229,6 +249,7 @@ export default function ProfilePage() {
     try {
       const response = await fetch("/api/profile", {
         method: "PUT",
+        credentials: "include",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify(updates),
       });
@@ -275,13 +296,14 @@ export default function ProfilePage() {
   return (
     <main className="min-h-dvh min-w-0 overflow-x-hidden bg-slate-50 px-3 py-6 text-slate-900 sm:px-6 sm:py-8">
       <div className="mx-auto min-w-0 max-w-5xl">
-        <Link
-          href="/"
+        <button
+          type="button"
+          onClick={safeBack}
           className="mb-6 inline-flex items-center gap-2 text-sm font-semibold text-slate-500 transition hover:text-indigo-700"
         >
           <ArrowLeft className="h-4 w-4" />
           Back to VidyaSetu
-        </Link>
+        </button>
 
         <header className="mb-7 flex flex-wrap items-end justify-between gap-4">
           <div>
@@ -305,7 +327,7 @@ export default function ProfilePage() {
           </div>
         </header>
 
-        {error && (
+        {error && authStatus === "ready" && (
           <div role="alert" className="mb-5 rounded-xl border border-rose-200 bg-rose-50 px-4 py-3 text-sm text-rose-800">
             {error}
           </div>
@@ -316,12 +338,25 @@ export default function ProfilePage() {
             <Loader2 className="h-5 w-5 animate-spin text-indigo-600" />
             Loading your profile…
           </div>
-        ) : !profile || !form ? (
+        ) : authStatus === "signed-out" ? (
           <div className="rounded-2xl border border-slate-200 bg-white p-8 text-center shadow-sm">
-            <p className="font-semibold">Your profile is unavailable.</p>
-            <Link href="/" className="mt-3 inline-block text-sm font-bold text-indigo-700 hover:underline">
+            <p className="font-semibold">You’re signed out.</p>
+            <Link href="/login?next=/profile" className="mt-3 inline-block text-sm font-bold text-indigo-700 hover:underline">
               Sign in to continue
             </Link>
+          </div>
+        ) : authStatus === "error" || !profile || !form ? (
+          <div className="rounded-2xl border border-rose-200 bg-white p-8 text-center shadow-sm">
+            <p role="alert" className="font-semibold text-rose-800">
+              {error || "Your profile could not be loaded. Please retry."}
+            </p>
+            <button
+              type="button"
+              onClick={() => setReloadCount((count) => count + 1)}
+              className="mt-4 min-h-11 rounded-xl bg-indigo-600 px-4 text-sm font-bold text-white hover:bg-indigo-700"
+            >
+              Retry
+            </button>
           </div>
         ) : (
           <>

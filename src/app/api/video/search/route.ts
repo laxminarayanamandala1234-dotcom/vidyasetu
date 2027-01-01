@@ -195,7 +195,7 @@ async function createAiScenes(request: VideoSearchRequest, signal: AbortSignal):
 export async function POST(req: Request) {
   const userId = await getAuthenticatedUserId();
   if (!userId) return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
-  const rate = checkRateLimit(`video-search:${userId}`, 30, 60_000);
+  const rate = await checkRateLimit(`video-search:${userId}`, 30, 60_000);
   if (!rate.allowed) {
     return NextResponse.json({ error: `Video search limit reached. Retry in ${rate.retryAfterSeconds}s.` }, { status: 429 });
   }

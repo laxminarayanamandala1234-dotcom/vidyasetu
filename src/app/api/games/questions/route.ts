@@ -123,7 +123,7 @@ function buildPrompt(params: {
 export async function POST(req: Request) {
   const userId = await getAuthenticatedUserId();
   if (!userId) return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
-  const rate = checkRateLimit(`game-questions:${userId}`, 12, 60_000);
+  const rate = await checkRateLimit(`game-questions:${userId}`, 12, 60_000);
   if (!rate.allowed) {
     return NextResponse.json({ error: `Question generation limit reached. Retry in ${rate.retryAfterSeconds}s.` }, { status: 429 });
   }
@@ -139,20 +139,35 @@ export async function POST(req: Request) {
     return NextResponse.json({ error: "Invalid JSON request body." }, { status: 400 });
   }
 
-  const trackId = typeof body.trackId === "string" ? body.trackId : "";
-  const track = getCurriculumTrackOptions().find((option) => option.value === trackId);
-  const levelValue = typeof body.level === "string" ? body.level : "";
-  const scopeOption = getCurriculumScopeOptions(trackId).find((option) => option.value === levelValue);
+  const profile = getProfileByUserId(userId);
+  const requestedTrackId = typeof body.trackId === "string" ? body.trackId : "";
+  const trackOptions = getCurriculumTrackOptions();
+  const requestedTrack = trackOptions.find((option) => option.value === requestedTrackId);
+  const academicSelection = profile ? getProfileCurriculumSelection(profile, "academic") : null;
+  const track = requestedTrack ||
+    trackOptions.find((option) => option.value === academicSelection?.trackId) ||
+    trackOptions[0];
+  const trackId = track?.value || "";
+  const requestedLevel = typeof body.level === "string" ? body.level : "";
+  const scopeOptions = getCurriculumScopeOptions(trackId);
+  const matchingProfileSelection = academicSelection?.trackId === trackId
+    ? academicSelection
+    : profile && track?.family === "competitive"
+      ? getProfileCurriculumSelection(profile, "competitive")
+      : null;
+  const scopeOption = scopeOptions.find((option) => option.value === requestedLevel) ||
+    scopeOptions.find((option) => sameCurriculumSelection(option.selection, matchingProfileSelection || { trackId: "" })) ||
+    scopeOptions[0];
+  const levelValue = scopeOption?.value || "";
   const count = Number(body.count);
   const difficulty = typeof body.difficulty === "string" ? body.difficulty : "";
   const language = typeof body.language === "string" ? body.language : "";
   const fresh = body.fresh === true;
-  if (!track || !scopeOption) return NextResponse.json({ error: "Choose a valid stream, exam, and level." }, { status: 400 });
+  if (!track || !scopeOption) return NextResponse.json({ error: "No curriculum is configured yet for this selection." }, { status: 422 });
   if (!QUESTION_COUNTS.has(count)) return NextResponse.json({ error: "Question count must be 10, 15, 20, or 25." }, { status: 400 });
   if (!DIFFICULTIES.has(difficulty)) return NextResponse.json({ error: "Choose Easy, Medium, Hard, or Mixed difficulty." }, { status: 400 });
   if (!LANGUAGES.has(language as LanguageCode)) return NextResponse.json({ error: "Unsupported question language." }, { status: 400 });
 
-  const profile = getProfileByUserId(userId);
   const mode: SyllabusMode = track.family === "competitive" ? "competitive" : "academic";
   const profileSelection = profile ? getProfileCurriculumSelection(profile, mode) : null;
   const useProfileCatalog = profileSelection && !(trackId.startsWith("exam-") && profile?.competitiveTrack === "none")
@@ -163,14 +178,14 @@ export async function POST(req: Request) {
     : getCurriculumSubjects(scopeOption.selection);
   if (!subjects.length) return NextResponse.json({ error: "No curriculum subjects are configured for this selection." }, { status: 422 });
   const subjectId = typeof body.subjectId === "string" ? body.subjectId : "all";
-  const selectedSubjects = subjectId === "all" ? subjects : subjects.filter((subject) => subject.id === subjectId);
-  if (!selectedSubjects.length) return NextResponse.json({ error: "Choose a valid subject for this curriculum." }, { status: 400 });
+  const requestedSubjects = subjectId === "all" ? subjects : subjects.filter((subject) => subject.id === subjectId);
+  const selectedSubjects = requestedSubjects.length ? requestedSubjects : subjects;
   const allTopics = selectedSubjects.flatMap((subject) =>
     subject.topics.map((topic) => ({ subject, topic }))
   );
   const topicId = typeof body.topicId === "string" ? body.topicId : "all";
-  const targetTopics = topicId === "all" ? allTopics : allTopics.filter(({ topic }) => topic.id === topicId);
-  if (!targetTopics.length) return NextResponse.json({ error: "Choose a valid topic in the selected subject." }, { status: 400 });
+  const requestedTopics = topicId === "all" ? allTopics : allTopics.filter(({ topic }) => topic.id === topicId);
+  const targetTopics = requestedTopics.length ? requestedTopics : allTopics;
 
   const scopeLabel = [track.label, scopeOption.label, selectedSubjects.length === 1 ? selectedSubjects[0].name : "All subjects"]
     .filter(Boolean)

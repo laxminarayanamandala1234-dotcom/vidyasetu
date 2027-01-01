@@ -4,10 +4,16 @@ import { getDb } from "./db";
 import type { StudentProfile } from "./types";
 
 export const SESSION_COOKIE_NAME = "vs_session";
-const SESSION_TTL_DAYS = 14;
+const SESSION_TTL_SECONDS = 60 * 60 * 24 * 30;
+const SESSION_REFRESH_THRESHOLD_SECONDS = 60 * 60 * 24 * 7;
 
 function getSecret(): string {
-  return process.env.SESSION_SECRET || "vidyasetu-dev-hmac-secret-change-in-prod";
+  const configured = process.env.SESSION_SECRET?.trim();
+  if (configured) return configured;
+  if (process.env.NODE_ENV === "production") {
+    throw new Error("SESSION_SECRET must be configured in production.");
+  }
+  return "vidyasetu-dev-hmac-secret-change-in-prod";
 }
 
 export function hashValue(value: string): string {
@@ -48,7 +54,7 @@ export function isValidIdentifier(identifier: string, channel: "email" | "mobile
 }
 
 export function createSessionForUser(userId: string, userAgent = ""): string {
-  const expiresAtMs = Date.now() + SESSION_TTL_DAYS * 86400 * 1000;
+  const expiresAtMs = Date.now() + SESSION_TTL_SECONDS * 1000;
   const expiresAt = new Date(expiresAtMs).toISOString();
   const payload = `${userId}.${expiresAtMs}`;
   const sig = hashValue(payload);
@@ -89,12 +95,25 @@ export async function getAuthenticatedUserId(): Promise<string | null> {
   if (parts.length === 3) {
     const [userId, expiresAtStr, sig] = parts;
     const expiresAtMs = Number(expiresAtStr);
+    const expectedSig = hashValue(`${userId}.${expiresAtStr}`);
     if (
       userId &&
       Number.isFinite(expiresAtMs) &&
       expiresAtMs > Date.now() &&
-      sig === hashValue(`${userId}.${expiresAtStr}`)
+      sig.length === expectedSig.length &&
+      crypto.timingSafeEqual(Buffer.from(sig), Buffer.from(expectedSig))
     ) {
+      if (expiresAtMs - Date.now() < SESSION_REFRESH_THRESHOLD_SECONDS * 1000) {
+        const refreshedToken = createSessionForUser(userId);
+        cookieStore.set(SESSION_COOKIE_NAME, refreshedToken, {
+          httpOnly: true,
+          sameSite: "lax",
+          path: "/",
+          maxAge: SESSION_TTL_SECONDS,
+          secure: process.env.NODE_ENV === "production",
+        });
+        revokeSessionToken(rawToken);
+      }
       return userId;
     }
     return null;
@@ -154,6 +173,29 @@ export function getProfileByUserId(userId: string): StudentProfile | null {
     xp: Number(row.xp ?? 0),
     streakDays: Number(row.streak_days ?? 1),
   };
+}
+
+export function getOrCreateProfileByUserId(userId: string): StudentProfile {
+  const existingProfile = getProfileByUserId(userId);
+  if (existingProfile) return existingProfile;
+
+  const db = getDb();
+  db.prepare("INSERT OR IGNORE INTO users (id, full_name) VALUES (?, 'Student')").run(userId);
+  const user = db
+    .prepare("SELECT email, mobile, full_name FROM users WHERE id = ?")
+    .get(userId) as { email: string | null; mobile: string | null; full_name: string } | undefined;
+  const email = user?.email || "";
+  const mobile = user?.mobile || "";
+  const fullName = user?.full_name?.trim() || (email ? deriveNameFromEmail(email) : "Student");
+
+  db.prepare(
+    `INSERT OR IGNORE INTO student_profiles (user_id, full_name, email, mobile)
+     VALUES (?, ?, ?, ?)`
+  ).run(userId, fullName, email, mobile);
+
+  const profile = getProfileByUserId(userId);
+  if (!profile) throw new Error("Could not create the authenticated user's profile.");
+  return profile;
 }
 
 export function computeStreamKey(profile: Pick<

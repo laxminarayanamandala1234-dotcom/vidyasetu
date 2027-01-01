@@ -49,7 +49,7 @@ export async function POST(req: Request) {
       );
     }
 
-    const rate = checkRateLimit(`verify:email:${identifier}`, 10, 5 * 60 * 1000);
+    const rate = await checkRateLimit(`verify:email:${identifier}`, 10, 5 * 60 * 1000);
     if (!rate.allowed) {
       return NextResponse.json(
         { error: `Too many verification attempts. Try again in ${rate.retryAfterSeconds}s.` },
@@ -155,7 +155,7 @@ export async function POST(req: Request) {
       httpOnly: true,
       sameSite: "lax",
       path: "/",
-      maxAge: 14 * 86400,
+      maxAge: 60 * 60 * 24 * 30,
       secure: process.env.NODE_ENV === "production",
     });
     if (supabaseAccessToken) {

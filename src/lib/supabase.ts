@@ -1,4 +1,5 @@
 import { createClient, type SupabaseClient } from "@supabase/supabase-js";
+import { COMPETITIVE_EXAM_DEFINITIONS, ENGINEERING_REGULATION_OPTIONS } from "@/data/academic-catalog";
 
 declare global {
   var __vidyaSetuSupabase: SupabaseClient | null | undefined;
@@ -44,7 +45,19 @@ export function normalizeScopeBoard(params: {
   engRegulation?: string;
 }): string {
   if (params.board && params.board.trim()) {
-    return params.board.trim().replace(/-/g, "_").toUpperCase();
+    const board = params.board.trim().replace(/-/g, "_").toUpperCase();
+    const knownBoards = new Set([
+      "AP_SCERT",
+      "TG_SCERT",
+      "CBSE",
+      "ICSE",
+      "BIEAP",
+      "TGBIE",
+      "COMPETITIVE",
+      "GENERAL",
+      ...ENGINEERING_REGULATION_OPTIONS.map((option) => option.value.replace(/-/g, "_").toUpperCase()),
+    ]);
+    if (knownBoards.has(board)) return board;
   }
   if (params.mode === "competitive") return "COMPETITIVE";
   if (params.stream === "school") {
@@ -58,7 +71,7 @@ export function normalizeScopeBoard(params: {
   if (params.stream === "engineering") {
     return (params.engRegulation || "JNTUH-R25").replace(/-/g, "_").toUpperCase();
   }
-  return "";
+  return "GENERAL";
 }
 
 export function normalizeScopeClassOrYear(params: {
@@ -71,15 +84,39 @@ export function normalizeScopeClassOrYear(params: {
   competitiveTrack?: string;
 }): string {
   if (params.class_or_year && params.class_or_year.trim()) {
-    return params.class_or_year.trim();
+    const value = params.class_or_year.trim();
+    if (params.mode === "competitive") {
+      const track = value.toLowerCase();
+      return track === "all" || track === "general" ||
+        COMPETITIVE_EXAM_DEFINITIONS.some((exam) => exam.track === track)
+        ? value.toUpperCase()
+        : "";
+    }
+    if (params.stream === "school") return ["5", "6", "7", "8", "9", "10"].includes(value) ? value : "";
+    if (params.stream === "inter") return ["1", "2"].includes(value) ? value : "";
+    if (params.stream === "engineering") return ["1", "2", "3", "4"].includes(value) ? value : "";
+    return "";
   }
   if (params.mode === "competitive") {
-    return params.competitiveTrack && params.competitiveTrack !== "none"
-      ? params.competitiveTrack.toUpperCase()
+    const track = String(params.competitiveTrack || "").toLowerCase();
+    return COMPETITIVE_EXAM_DEFINITIONS.some((exam) => exam.track === track)
+      ? track.toUpperCase()
       : "";
   }
-  if (params.stream === "school") return String(params.schoolClass || "").trim();
-  if (params.stream === "inter") return String(params.interYear || "").trim();
-  if (params.stream === "engineering") return String(params.engYear || "").trim();
+  if (params.stream === "school") {
+    return ["5", "6", "7", "8", "9", "10"].includes(String(params.schoolClass || "").trim())
+      ? String(params.schoolClass).trim()
+      : "";
+  }
+  if (params.stream === "inter") {
+    return ["1", "2"].includes(String(params.interYear || "").trim())
+      ? String(params.interYear).trim()
+      : "";
+  }
+  if (params.stream === "engineering") {
+    return ["1", "2", "3", "4"].includes(String(params.engYear || "").trim())
+      ? String(params.engYear).trim()
+      : "";
+  }
   return "";
 }

@@ -14,7 +14,7 @@ export async function POST(req: Request) {
       return NextResponse.json({ error: "Enter a valid 10-digit Indian mobile number." }, { status: 400 });
     }
 
-    const rate = checkRateLimit(`otp:mobile:${mobile}`, 5, 5 * 60 * 1000);
+    const rate = await checkRateLimit(`otp:mobile:${mobile}`, 5, 5 * 60 * 1000);
     if (!rate.allowed) {
       return NextResponse.json(
         { error: `Too many OTP requests. Retry in ${rate.retryAfterSeconds}s.` },
