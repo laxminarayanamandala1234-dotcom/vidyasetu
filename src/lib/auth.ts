@@ -48,23 +48,35 @@ export function isValidIdentifier(identifier: string, channel: "email" | "mobile
 }
 
 export function createSessionForUser(userId: string, userAgent = ""): string {
-  const db = getDb();
-  const rawToken = crypto.randomBytes(32).toString("hex");
-  const tokenHash = hashValue(rawToken);
-  const expiresAt = new Date(Date.now() + SESSION_TTL_DAYS * 86400 * 1000).toISOString();
-  const id = crypto.randomUUID();
+  const expiresAtMs = Date.now() + SESSION_TTL_DAYS * 86400 * 1000;
+  const expiresAt = new Date(expiresAtMs).toISOString();
+  const payload = `${userId}.${expiresAtMs}`;
+  const sig = hashValue(payload);
+  const rawToken = `${payload}.${sig}`;
 
-  db.prepare(
-    "INSERT INTO sessions (id, user_id, token_hash, user_agent, expires_at) VALUES (?, ?, ?, ?, ?)"
-  ).run(id, userId, tokenHash, userAgent.slice(0, 200), expiresAt);
+  // Local SQLite / dev backup (fails safely on ephemeral serverless /tmp)
+  try {
+    const db = getDb();
+    const tokenHash = hashValue(rawToken);
+    const id = crypto.randomUUID();
+    db.prepare(
+      "INSERT INTO sessions (id, user_id, token_hash, user_agent, expires_at) VALUES (?, ?, ?, ?, ?)"
+    ).run(id, userId, tokenHash, userAgent.slice(0, 200), expiresAt);
+  } catch (err) {
+    console.warn("SQLite session backup skipped:", err);
+  }
 
   return rawToken;
 }
 
 export function revokeSessionToken(rawToken: string): void {
-  const db = getDb();
-  const tokenHash = hashValue(rawToken);
-  db.prepare("DELETE FROM sessions WHERE token_hash = ?").run(tokenHash);
+  try {
+    const db = getDb();
+    const tokenHash = hashValue(rawToken);
+    db.prepare("DELETE FROM sessions WHERE token_hash = ?").run(tokenHash);
+  } catch {
+    // Ignore on ephemeral serverless /tmp
+  }
 }
 
 export async function getAuthenticatedUserId(): Promise<string | null> {
@@ -72,19 +84,40 @@ export async function getAuthenticatedUserId(): Promise<string | null> {
   const rawToken = cookieStore.get(SESSION_COOKIE_NAME)?.value;
   if (!rawToken) return null;
 
-  const db = getDb();
-  const tokenHash = hashValue(rawToken);
-  const row = db
-    .prepare("SELECT user_id, expires_at FROM sessions WHERE token_hash = ?")
-    .get(tokenHash) as { user_id: string; expires_at: string } | undefined;
-
-  if (!row) return null;
-  if (new Date(row.expires_at).getTime() <= Date.now()) {
-    db.prepare("DELETE FROM sessions WHERE token_hash = ?").run(tokenHash);
+  // 1. Fast, permanent stateless verification (never fails on Vercel /tmp reset)
+  const parts = rawToken.split(".");
+  if (parts.length === 3) {
+    const [userId, expiresAtStr, sig] = parts;
+    const expiresAtMs = Number(expiresAtStr);
+    if (
+      userId &&
+      Number.isFinite(expiresAtMs) &&
+      expiresAtMs > Date.now() &&
+      sig === hashValue(`${userId}.${expiresAtStr}`)
+    ) {
+      return userId;
+    }
     return null;
   }
 
-  return row.user_id;
+  // 2. Fallback for any old SQLite tokens
+  try {
+    const db = getDb();
+    const tokenHash = hashValue(rawToken);
+    const row = db
+      .prepare("SELECT user_id, expires_at FROM sessions WHERE token_hash = ?")
+      .get(tokenHash) as { user_id: string; expires_at: string } | undefined;
+
+    if (!row) return null;
+    if (new Date(row.expires_at).getTime() <= Date.now()) {
+      db.prepare("DELETE FROM sessions WHERE token_hash = ?").run(tokenHash);
+      return null;
+    }
+
+    return row.user_id;
+  } catch {
+    return null;
+  }
 }
 
 export function getProfileByUserId(userId: string): StudentProfile | null {
