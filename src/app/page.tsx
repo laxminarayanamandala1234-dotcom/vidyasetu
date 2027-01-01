@@ -31,6 +31,7 @@ import { WeakTopicsPanel } from "@/components/WeakTopicsPanel";
 import type { StudentProfile, StudyPlanBlock, SyllabusMode, SyllabusSubject, WeakTopicItem } from "@/lib/types";
 import { useBackOverlay } from "@/lib/useBackOverlay";
 import { AUTH_LOGOUT_STORAGE_KEY } from "@/lib/auth-events";
+import { cacheProfile, clearCachedProfile, readCachedProfile } from "@/lib/profile-cache";
 
 type TabId = "syllabus" | "planner" | "weak" | "chat" | "games" | "homework";
 
@@ -57,9 +58,9 @@ export default function HomePage() {
   useBackOverlay(activeTab === "homework", () => setActiveTab("syllabus"));
   useBackOverlay(mobileSearchActive, () => setMobileSearchActive(false));
 
-  async function loadSession() {
+  async function loadSession(preserveCachedProfile = false) {
     const generation = ++authGenerationRef.current;
-    setBooting(true);
+    if (!preserveCachedProfile) setBooting(true);
     setBootError("");
     try {
       const res = await fetch("/api/auth/session", { cache: "no-store", credentials: "include" });
@@ -68,12 +69,16 @@ export default function HomePage() {
       if (generation !== authGenerationRef.current) return;
       if (data.authenticated && data.profile) {
         setProfile(data.profile);
+        cacheProfile(data.profile);
       } else {
+        clearCachedProfile();
         setProfile(null);
       }
     } catch (error) {
       if (generation === authGenerationRef.current) {
-        setBootError(error instanceof Error ? error.message : "Could not verify your session. Please retry.");
+        if (!preserveCachedProfile) {
+          setBootError(error instanceof Error ? error.message : "Could not verify your session. Please retry.");
+        }
       }
     } finally {
       if (generation === authGenerationRef.current) setBooting(false);
@@ -133,8 +138,17 @@ export default function HomePage() {
   }
 
   useEffect(() => {
-    loadSession();
+    const cachedProfile = readCachedProfile();
+    if (cachedProfile) {
+      setProfile(cachedProfile);
+      setBooting(false);
+    }
+    void loadSession(Boolean(cachedProfile));
   }, []);
+
+  useEffect(() => {
+    if (profile?.onboardingCompleted) cacheProfile(profile);
+  }, [profile]);
 
   useEffect(() => {
     const handleProfileUpdate = (event: Event) => {
@@ -144,6 +158,7 @@ export default function HomePage() {
     const handleCrossTabLogout = (event: StorageEvent) => {
       if (event.key !== AUTH_LOGOUT_STORAGE_KEY) return;
       authGenerationRef.current += 1;
+      clearCachedProfile();
       setBooting(false);
       setBootError("");
       window.dispatchEvent(new Event("vidyasetu:profile-logged-out"));
@@ -232,6 +247,7 @@ export default function HomePage() {
     try {
       const response = await fetch("/api/auth/logout", { method: "POST", credentials: "include" });
       if (!response.ok) throw new Error("Logout could not be confirmed. Please try again.");
+      clearCachedProfile();
       try {
         localStorage.setItem(AUTH_LOGOUT_STORAGE_KEY, String(Date.now()));
       } catch (storageError) {

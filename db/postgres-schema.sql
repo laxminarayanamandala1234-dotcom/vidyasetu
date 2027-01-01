@@ -6,6 +6,9 @@ CREATE TABLE IF NOT EXISTS users (
   email TEXT UNIQUE,
   mobile TEXT UNIQUE,
   full_name TEXT NOT NULL DEFAULT '',
+  username TEXT UNIQUE,
+  password_hash TEXT,
+  terms_accepted_at TIMESTAMPTZ,
   email_verified BOOLEAN NOT NULL DEFAULT FALSE,
   mobile_verified BOOLEAN NOT NULL DEFAULT FALSE,
   created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
@@ -37,6 +40,10 @@ CREATE TABLE IF NOT EXISTS student_profiles (
   full_name TEXT NOT NULL,
   email TEXT NOT NULL DEFAULT '',
   mobile TEXT NOT NULL DEFAULT '',
+  date_of_birth DATE,
+  gender TEXT NOT NULL DEFAULT '',
+  guardian_name TEXT NOT NULL DEFAULT '',
+  guardian_contact TEXT NOT NULL DEFAULT '',
   stream TEXT NOT NULL CHECK (stream IN ('school', 'inter', 'engineering')) DEFAULT 'engineering',
   school_board TEXT NOT NULL DEFAULT 'TS',
   school_class TEXT NOT NULL DEFAULT '10',
@@ -55,6 +62,18 @@ CREATE TABLE IF NOT EXISTS student_profiles (
   streak_days INTEGER NOT NULL DEFAULT 1,
   updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
+
+ALTER TABLE users ADD COLUMN IF NOT EXISTS username TEXT;
+ALTER TABLE users ADD COLUMN IF NOT EXISTS password_hash TEXT;
+ALTER TABLE users ADD COLUMN IF NOT EXISTS terms_accepted_at TIMESTAMPTZ;
+CREATE UNIQUE INDEX IF NOT EXISTS idx_users_username_ci
+  ON users (LOWER(username))
+  WHERE username IS NOT NULL AND username <> '';
+
+ALTER TABLE student_profiles ADD COLUMN IF NOT EXISTS date_of_birth DATE;
+ALTER TABLE student_profiles ADD COLUMN IF NOT EXISTS gender TEXT NOT NULL DEFAULT '';
+ALTER TABLE student_profiles ADD COLUMN IF NOT EXISTS guardian_name TEXT NOT NULL DEFAULT '';
+ALTER TABLE student_profiles ADD COLUMN IF NOT EXISTS guardian_contact TEXT NOT NULL DEFAULT '';
 
 CREATE TABLE IF NOT EXISTS study_plans (
   id TEXT PRIMARY KEY,

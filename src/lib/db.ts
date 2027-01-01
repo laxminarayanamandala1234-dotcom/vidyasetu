@@ -22,6 +22,9 @@ function initializeSchema(db: DatabaseSync) {
       email TEXT UNIQUE,
       mobile TEXT UNIQUE,
       full_name TEXT NOT NULL DEFAULT '',
+      username TEXT,
+      password_hash TEXT,
+      terms_accepted_at TEXT,
       email_verified INTEGER NOT NULL DEFAULT 0,
       mobile_verified INTEGER NOT NULL DEFAULT 0,
       created_at TEXT NOT NULL DEFAULT (datetime('now'))
@@ -53,6 +56,10 @@ function initializeSchema(db: DatabaseSync) {
       full_name TEXT NOT NULL,
       email TEXT NOT NULL DEFAULT '',
       mobile TEXT NOT NULL DEFAULT '',
+      date_of_birth TEXT NOT NULL DEFAULT '',
+      gender TEXT NOT NULL DEFAULT '',
+      guardian_name TEXT NOT NULL DEFAULT '',
+      guardian_contact TEXT NOT NULL DEFAULT '',
       roll_number TEXT NOT NULL DEFAULT '',
       institution_name TEXT NOT NULL DEFAULT '',
       course_branch TEXT NOT NULL DEFAULT '',
@@ -207,7 +214,33 @@ function initializeSchema(db: DatabaseSync) {
   `);
 
   // Safe migrations for existing databases
+  const userCols = db.prepare("PRAGMA table_info(users)").all() as { name: string }[];
+  if (!userCols.some((c) => c.name === "username")) {
+    db.exec("ALTER TABLE users ADD COLUMN username TEXT;");
+  }
+  if (!userCols.some((c) => c.name === "password_hash")) {
+    db.exec("ALTER TABLE users ADD COLUMN password_hash TEXT;");
+  }
+  if (!userCols.some((c) => c.name === "terms_accepted_at")) {
+    db.exec("ALTER TABLE users ADD COLUMN terms_accepted_at TEXT;");
+  }
+  db.exec(
+    "CREATE UNIQUE INDEX IF NOT EXISTS idx_users_username ON users(username COLLATE NOCASE) WHERE username IS NOT NULL AND username <> '';"
+  );
+
   const cols = db.prepare("PRAGMA table_info(student_profiles)").all() as { name: string }[];
+  if (!cols.some((c) => c.name === "date_of_birth")) {
+    db.exec("ALTER TABLE student_profiles ADD COLUMN date_of_birth TEXT NOT NULL DEFAULT '';");
+  }
+  if (!cols.some((c) => c.name === "gender")) {
+    db.exec("ALTER TABLE student_profiles ADD COLUMN gender TEXT NOT NULL DEFAULT '';");
+  }
+  if (!cols.some((c) => c.name === "guardian_name")) {
+    db.exec("ALTER TABLE student_profiles ADD COLUMN guardian_name TEXT NOT NULL DEFAULT '';");
+  }
+  if (!cols.some((c) => c.name === "guardian_contact")) {
+    db.exec("ALTER TABLE student_profiles ADD COLUMN guardian_contact TEXT NOT NULL DEFAULT '';");
+  }
   if (!cols.some((c) => c.name === "inter_board")) {
     db.exec("ALTER TABLE student_profiles ADD COLUMN inter_board TEXT NOT NULL DEFAULT 'TGBIE';");
   }

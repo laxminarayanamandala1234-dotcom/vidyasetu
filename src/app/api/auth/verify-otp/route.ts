@@ -22,7 +22,6 @@ export async function POST(req: Request) {
       channel?: "email" | "mobile";
       identifier?: string;
       otp?: string;
-      secondaryContact?: string;
     };
 
     const channel = body.channel === "mobile" ? "mobile" : "email";
@@ -120,10 +119,8 @@ export async function POST(req: Request) {
       isNewUser = true;
       userId = crypto.randomUUID();
       const autoName = deriveNameFromEmail(identifier);
-      const secondary = (body.secondaryContact || "").trim();
       const emailVal = identifier;
-      const normalizedMobile = normalizeIdentifier(secondary, "mobile");
-      const mobileVal = isValidIdentifier(normalizedMobile, "mobile") ? normalizedMobile : null;
+      const mobileVal = null;
 
       db.prepare(
         `INSERT INTO users (id, email, mobile, full_name, email_verified, mobile_verified)

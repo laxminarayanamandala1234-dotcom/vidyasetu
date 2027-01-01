@@ -45,6 +45,11 @@ export interface StudentProfile {
   fullName: string;
   email: string;
   mobile: string;
+  dateOfBirth: string;
+  gender: string;
+  guardianName: string;
+  guardianContact: string;
+  username: string;
   rollNumber: string;
   institutionName: string;
   courseBranch: string;

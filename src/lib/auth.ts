@@ -142,7 +142,12 @@ export async function getAuthenticatedUserId(): Promise<string | null> {
 export function getProfileByUserId(userId: string): StudentProfile | null {
   const db = getDb();
   const row = db
-    .prepare("SELECT * FROM student_profiles WHERE user_id = ?")
+    .prepare(
+      `SELECT student_profiles.*, users.username, users.email AS verified_email
+       FROM student_profiles
+       LEFT JOIN users ON users.id = student_profiles.user_id
+       WHERE student_profiles.user_id = ?`
+    )
     .get(userId) as Record<string, unknown> | undefined;
 
   if (!row) return null;
@@ -150,8 +155,13 @@ export function getProfileByUserId(userId: string): StudentProfile | null {
   return {
     userId: String(row.user_id),
     fullName: String(row.full_name),
-    email: String(row.email || ""),
+    email: String(row.verified_email || row.email || ""),
     mobile: String(row.mobile || ""),
+    dateOfBirth: String(row.date_of_birth || ""),
+    gender: String(row.gender || ""),
+    guardianName: String(row.guardian_name || ""),
+    guardianContact: String(row.guardian_contact || ""),
+    username: String(row.username || ""),
     rollNumber: String(row.roll_number || ""),
     institutionName: String(row.institution_name || ""),
     courseBranch: String(row.course_branch || ""),

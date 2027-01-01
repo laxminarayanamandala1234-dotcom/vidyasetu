@@ -458,9 +458,9 @@ export default function ProfilePage() {
                     <input
                       className={inputClass}
                       type="email"
+                      readOnly
                       value={form.email}
                       maxLength={254}
-                      onChange={(event) => updateField("email", event.target.value)}
                       autoComplete="email"
                     />
                   </label>

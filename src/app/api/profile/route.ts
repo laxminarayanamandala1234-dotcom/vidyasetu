@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { getAuthenticatedUserId, getOrCreateProfileByUserId } from "@/lib/auth";
 import { getDb } from "@/lib/db";
+import { hashAccountPassword } from "@/lib/password";
 import {
   BTECH_BRANCHES,
   COMPETITIVE_EXAM_DEFINITIONS,
@@ -84,6 +85,11 @@ export async function PUT(req: Request) {
   let courseBranch: string;
   let bio: string;
   let engRegulation: string;
+  let dateOfBirth: string;
+  let gender: string;
+  let guardianName: string;
+  let guardianContact: string;
+  let username: string;
   try {
     fullName = readText("fullName", existing.fullName, 120);
     email = readText("email", existing.email, 254);
@@ -93,6 +99,11 @@ export async function PUT(req: Request) {
     courseBranch = readText("courseBranch", existing.courseBranch, 120);
     bio = readText("bio", existing.bio, 500);
     engRegulation = readText("engRegulation", existing.engRegulation, 80);
+    dateOfBirth = readText("dateOfBirth", existing.dateOfBirth, 10);
+    gender = readText("gender", existing.gender, 40);
+    guardianName = readText("guardianName", existing.guardianName, 120);
+    guardianContact = readText("guardianContact", existing.guardianContact, 32);
+    username = readText("username", existing.username, 32);
   } catch (error) {
     return NextResponse.json(
       { error: error instanceof Error ? error.message : "Invalid profile field." },
@@ -104,8 +115,49 @@ export async function PUT(req: Request) {
   }
 
   if (!fullName) return NextResponse.json({ error: "Full name is required." }, { status: 400 });
+  if (email.toLowerCase() !== existing.email.toLowerCase()) {
+    return NextResponse.json({ error: "The verified account email cannot be changed here." }, { status: 400 });
+  }
   if (email && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
     return NextResponse.json({ error: "Enter a valid email address." }, { status: 400 });
+  }
+
+  const registrationCompletion = body.onboardingCompleted === true && !existing.onboardingCompleted;
+  const password = typeof body.password === "string" ? body.password : "";
+  const termsAccepted = body.termsAccepted === true;
+  if (password && (password.length < 8 || password.length > 128)) {
+    return NextResponse.json({ error: "Password must be between 8 and 128 characters." }, { status: 400 });
+  }
+  if (registrationCompletion) {
+    const birthDate = /^\d{4}-\d{2}-\d{2}$/.test(dateOfBirth)
+      ? new Date(`${dateOfBirth}T00:00:00.000Z`)
+      : null;
+    const validBirthDate = birthDate &&
+      Number.isFinite(birthDate.getTime()) &&
+      birthDate.toISOString().slice(0, 10) === dateOfBirth &&
+      dateOfBirth >= "1900-01-01" &&
+      dateOfBirth <= new Date().toISOString().slice(0, 10);
+    if (!validBirthDate) return NextResponse.json({ error: "Enter a valid date of birth." }, { status: 400 });
+    if (!["female", "male", "other", "prefer_not_to_say"].includes(gender)) {
+      return NextResponse.json({ error: "Choose a valid gender option." }, { status: 400 });
+    }
+    if (!guardianName || guardianContact.replace(/\D/g, "").length < 7) {
+      return NextResponse.json({ error: "Enter a guardian name and valid contact number." }, { status: 400 });
+    }
+    if (!institutionName || !courseBranch) {
+      return NextResponse.json({ error: "Enter your course/class and school or institution name." }, { status: 400 });
+    }
+    if (!/^[a-zA-Z0-9_.]{3,32}$/.test(username)) {
+      return NextResponse.json({ error: "Username must be 3–32 characters using letters, numbers, dots, or underscores." }, { status: 400 });
+    }
+    if (!password) {
+      return NextResponse.json({ error: "Password must be between 8 and 128 characters." }, { status: 400 });
+    }
+    if (!termsAccepted) {
+      return NextResponse.json({ error: "Accept the Terms & Conditions to complete registration." }, { status: 400 });
+    }
+  } else if (username && !/^[a-zA-Z0-9_.]{3,32}$/.test(username)) {
+    return NextResponse.json({ error: "Username must be 3–32 characters using letters, numbers, dots, or underscores." }, { status: 400 });
   }
 
   const preferredLanguage = body.preferredLanguage ?? existing.preferredLanguage;
@@ -137,6 +189,11 @@ export async function PUT(req: Request) {
     fullName,
     email,
     mobile,
+    dateOfBirth,
+    gender,
+    guardianName,
+    guardianContact,
+    username,
     rollNumber,
     institutionName,
     courseBranch,
@@ -147,7 +204,7 @@ export async function PUT(req: Request) {
     schoolBoard,
     schoolClass,
     interBoard,
-    interYear: typeof body.interYear === "string" ? body.interYear : existing.interYear,
+    interYear: ["1", "2"].includes(String(body.interYear)) ? String(body.interYear) : existing.interYear,
     interGroup,
     engRegulation,
     engYear: ["1", "2", "3", "4"].includes(String(body.engYear)) ? String(body.engYear) : existing.engYear,
@@ -162,48 +219,71 @@ export async function PUT(req: Request) {
   };
 
   const db = getDb();
+  const passwordHash = password ? hashAccountPassword(password) : null;
   try {
-    db.prepare(
-      `UPDATE student_profiles SET
+    db.exec("BEGIN IMMEDIATE");
+    try {
+      db.prepare(
+        `UPDATE student_profiles SET
         full_name = ?, email = ?, mobile = ?, roll_number = ?, institution_name = ?,
+        date_of_birth = ?, gender = ?, guardian_name = ?, guardian_contact = ?,
         course_branch = ?, bio = ?, stream = ?, school_board = ?, school_class = ?,
         inter_board = ?, inter_year = ?, inter_group = ?, eng_regulation = ?, eng_year = ?,
         eng_semester = ?, eng_branch = ?, competitive_track = ?,
         preferred_language = ?, daily_study_hours = ?, onboarding_completed = ?,
         updated_at = datetime('now')
        WHERE user_id = ?`
-    ).run(
-      nextProfile.fullName,
-      nextProfile.email,
-      nextProfile.mobile,
-      nextProfile.rollNumber,
-      nextProfile.institutionName,
-      nextProfile.courseBranch,
-      nextProfile.bio,
-      nextProfile.stream,
-      nextProfile.schoolBoard,
-      nextProfile.schoolClass,
-      nextProfile.interBoard,
-      nextProfile.interYear,
-      nextProfile.interGroup,
-      nextProfile.engRegulation,
-      nextProfile.engYear,
-      nextProfile.engSemester,
-      nextProfile.engBranch,
-      nextProfile.competitiveTrack,
-      nextProfile.preferredLanguage,
-      nextProfile.dailyStudyHours,
-      nextProfile.onboardingCompleted ? 1 : 0,
-      userId
-    );
+      ).run(
+        nextProfile.fullName,
+        nextProfile.email,
+        nextProfile.mobile,
+        nextProfile.rollNumber,
+        nextProfile.institutionName,
+        nextProfile.dateOfBirth,
+        nextProfile.gender,
+        nextProfile.guardianName,
+        nextProfile.guardianContact,
+        nextProfile.courseBranch,
+        nextProfile.bio,
+        nextProfile.stream,
+        nextProfile.schoolBoard,
+        nextProfile.schoolClass,
+        nextProfile.interBoard,
+        nextProfile.interYear,
+        nextProfile.interGroup,
+        nextProfile.engRegulation,
+        nextProfile.engYear,
+        nextProfile.engSemester,
+        nextProfile.engBranch,
+        nextProfile.competitiveTrack,
+        nextProfile.preferredLanguage,
+        nextProfile.dailyStudyHours,
+        nextProfile.onboardingCompleted ? 1 : 0,
+        userId
+      );
 
-    db.prepare("UPDATE users SET full_name = ? WHERE id = ?").run(nextProfile.fullName, userId);
+      db.prepare(
+        `UPDATE users SET
+           full_name = ?,
+           username = ?,
+           password_hash = COALESCE(?, password_hash),
+           terms_accepted_at = CASE WHEN ? THEN COALESCE(terms_accepted_at, datetime('now')) ELSE terms_accepted_at END
+         WHERE id = ?`
+      ).run(nextProfile.fullName, nextProfile.username || null, passwordHash, termsAccepted ? 1 : 0, userId);
+      db.exec("COMMIT");
+    } catch (error) {
+      db.exec("ROLLBACK");
+      throw error;
+    }
 
     return NextResponse.json(
       { ok: true, profile: getOrCreateProfileByUserId(userId) },
       { headers: { "Cache-Control": "private, no-store" } }
     );
   } catch (error) {
+    if (error instanceof Error && /UNIQUE constraint failed: (users\.username|index ['"]idx_users_username['"])/i.test(error.message)) {
+      return NextResponse.json({ error: "That username is already in use. Choose another." }, { status: 409 });
+    }
     console.error("[VidyaSetu] Failed to update profile:", error);
     return NextResponse.json({ error: "Failed to update profile." }, { status: 500 });
   }

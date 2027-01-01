@@ -4,6 +4,7 @@ import { useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
 import { AuthOnboarding } from "@/components/AuthOnboarding";
 import type { StudentProfile } from "@/lib/types";
+import { cacheProfile } from "@/lib/profile-cache";
 
 function safeDestination(value: string | null): string {
   return value?.startsWith("/") && !value.startsWith("//") ? value : "/";
@@ -79,6 +80,7 @@ export default function LoginPage() {
       <AuthOnboarding
         existingProfile={null}
         onComplete={(profile: StudentProfile) => {
+          cacheProfile(profile);
           window.dispatchEvent(new CustomEvent("vidyasetu:profile-updated", { detail: profile }));
           router.replace(destination);
         }}
