@@ -347,6 +347,7 @@ export function HomeworkSolver({
                 <p><b>Common mistake:</b> <MarkdownMath text={question.common_mistake} className="inline" /></p>
               </div>
               <VideoExplanationButton
+                userId={profile.userId}
                 query={`${question.subject}: ${question.topic} — ${question.extracted_text}`}
                 subject={question.subject}
                 scope={describeProfileCurriculum(profile, syllabusMode)}
@@ -359,7 +360,7 @@ export function HomeworkSolver({
           {result.summary_note && <p className="text-sm text-slate-700">{result.summary_note}</p>}
           <div className="flex flex-wrap items-center gap-2">
             <button type="button" onClick={() => onFollowUpInChat(`Please follow up on this solved homework and answer my next question using the full solution:\n\n${solvedText}`)} className="min-h-11 rounded-xl bg-indigo-600 px-4 text-xs font-bold text-white">Follow up in Chat</button>
-            <VideoExplanationButton query={result.questions_detected.map((question) => `${question.subject} ${question.topic}`).join("; ") || result.summary_note} subject={result.questions_detected[0]?.subject || "Homework"} scope={describeProfileCurriculum(profile, syllabusMode)} sourceText={solvedText} language={language} />
+            <VideoExplanationButton userId={profile.userId} query={result.questions_detected.map((question) => `${question.subject} ${question.topic}`).join("; ") || result.summary_note} subject={result.questions_detected[0]?.subject || "Homework"} scope={describeProfileCurriculum(profile, syllabusMode)} sourceText={solvedText} language={language} />
             <NoteCardRenderer title="Homework Solution" badge={describeProfileCurriculum(profile, syllabusMode)} sections={[{ text: result.summary_note }, ...noteSections]} />
           </div>
         </section>

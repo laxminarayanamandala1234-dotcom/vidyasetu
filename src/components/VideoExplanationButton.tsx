@@ -6,20 +6,22 @@ import { AITeacherWhiteboard } from "@/components/AITeacherWhiteboard";
 import type { LanguageCode } from "@/lib/types";
 
 interface VideoExplanationButtonProps {
+  userId: string;
   query: string;
   subject?: string;
   scope?: string;
   sourceText?: string;
-  language?: LanguageCode;
+  language: LanguageCode;
   label?: string;
 }
 
 export function VideoExplanationButton({
+  userId,
   query,
   subject = "Academic study",
   scope = "General curriculum",
   sourceText = query,
-  language = "en",
+  language,
   label = "Watch Video Explanation",
 }: VideoExplanationButtonProps) {
   const [open, setOpen] = useState(false);
@@ -35,6 +37,7 @@ export function VideoExplanationButton({
       </button>
       {open && (
         <AITeacherWhiteboard
+          userId={userId}
           query={query}
           subject={subject}
           scope={scope}

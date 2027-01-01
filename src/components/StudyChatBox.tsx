@@ -337,6 +337,7 @@ const FormattedChatText = React.memo(function FormattedChatText({
 });
 
 interface ChatMessageRowProps {
+  userId: string;
   message: LocalChatMsg;
   index: number;
   isLastAssistant: boolean;
@@ -506,6 +507,7 @@ function GeneratedImageCard({
 }
 
 const ChatMessageRow = React.memo(function ChatMessageRow({
+  userId,
   message,
   index,
   isLastAssistant,
@@ -612,6 +614,7 @@ const ChatMessageRow = React.memo(function ChatMessageRow({
                 compact
               />
               <VideoExplanationButton
+                userId={userId}
                 query={message.content.slice(0, 500)}
                 subject="Tutor explanation"
                 scope={scopeLabel}
@@ -2474,6 +2477,7 @@ export function StudyChatBox({
               return (
                 <ChatMessageRow
                   key={message.id}
+                  userId={userId}
                   message={message}
                   index={index}
                   isLastAssistant={isLastAssistant}

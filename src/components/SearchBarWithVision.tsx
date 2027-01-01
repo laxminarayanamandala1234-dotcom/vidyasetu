@@ -845,6 +845,7 @@ export function SearchBarWithVision({
             <>
               <MarkdownMath text={mathSolution} className="text-sm leading-relaxed text-slate-800" />
               <VideoExplanationButton
+                userId={profile.userId}
                 query={searchResult?.query || searchQuery}
                 subject={activeSubject?.name || "Mathematics"}
                 scope={scopeBadge}
@@ -962,6 +963,7 @@ export function SearchBarWithVision({
 
                 <SafeMarkdownBlock text={imageResult.answer.solution_markdown} />
                 <VideoExplanationButton
+                  userId={profile.userId}
                   query={imageResult.answer.title || imageResult.detected_topic}
                   subject={imageResult.detected_subject || activeSubject?.name || "Academic study"}
                   scope={scopeBadge}
@@ -1153,6 +1155,7 @@ export function SearchBarWithVision({
                           sections={[{ text: item.body_text || item.preview_text, bullets: item.key_points }]}
                         />
                         <VideoExplanationButton
+                          userId={profile.userId}
                           query={item.title}
                           subject={item.subject}
                           scope={scopeBadge}
@@ -1255,6 +1258,7 @@ export function SearchBarWithVision({
                     sections={[{ title: "Web grounded answer", text: searchResult.webAnswer }]}
                   />
                   <VideoExplanationButton
+                    userId={profile.userId}
                     query={searchResult.query}
                     subject={activeSubject?.name || "Academic study"}
                     scope={scopeBadge}

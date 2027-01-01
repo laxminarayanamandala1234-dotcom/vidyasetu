@@ -1,6 +1,6 @@
 import { NextResponse } from "next/server";
 import { ensureUserProfile, getAuthenticatedUserId } from "@/lib/auth";
-import { generateBoardSlides, LESSON_LANGUAGES } from "@/lib/ai-lesson";
+import { generateBoardSlides, LESSON_LANGUAGES, validateCodingLessonContext, type LessonMode } from "@/lib/ai-lesson";
 import { checkRateLimitStrict } from "@/lib/rate-limit";
 import type { LanguageCode } from "@/lib/types";
 
@@ -26,7 +26,7 @@ function cleanDoubtHistory(value: unknown): Array<{ role: "user" | "assistant"; 
 export async function POST(request: Request) {
   const userId = await getAuthenticatedUserId();
   if (!userId) return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
-  ensureUserProfile({ userId });
+  const profile = ensureUserProfile({ userId });
   const rate = await checkRateLimitStrict(`video-doubt:${userId}`, 30, 60_000);
   if (!rate.available) {
     return NextResponse.json({ error: "Doubt help is temporarily unavailable because its rate limit cannot be enforced." }, { status: 503 });
@@ -51,10 +51,20 @@ export async function POST(request: Request) {
   const topic = typeof input.topic === "string" ? input.topic.trim().slice(0, 500) : "";
   const lessonSummary = typeof input.lessonSummary === "string" ? input.lessonSummary.trim().slice(0, 9000) : "";
   const doubtText = typeof input.doubtText === "string" ? input.doubtText.trim().slice(0, 1200) : "";
-  const language = typeof input.language === "string" ? input.language as LanguageCode : "en";
+  const language = input.language === undefined
+    ? profile.preferredLanguage
+    : typeof input.language === "string" ? input.language as LanguageCode : null;
+  const mode: LessonMode = input.mode === undefined ? "academic" : input.mode === "coding" ? "coding" : "academic";
+  const coding = mode === "coding" ? validateCodingLessonContext(input.coding) || undefined : undefined;
   const doubtHistory = cleanDoubtHistory(input.doubtHistory);
+  if (input.mode !== undefined && input.mode !== "academic" && input.mode !== "coding") {
+    return NextResponse.json({ error: "Unsupported lesson mode." }, { status: 400 });
+  }
   if (!topic || !doubtText) return NextResponse.json({ error: "Topic and doubt text are required." }, { status: 400 });
-  if (!LANGUAGES.has(language)) return NextResponse.json({ error: "Unsupported lesson language." }, { status: 400 });
+  if (!language || !LANGUAGES.has(language)) return NextResponse.json({ error: "Unsupported lesson language." }, { status: 400 });
+  if (mode === "coding" && !coding) {
+    return NextResponse.json({ error: "Coding doubts need the active source code and programming language." }, { status: 400 });
+  }
   if (!doubtHistory) return NextResponse.json({ error: "Doubt history must be a list of turns." }, { status: 400 });
   const context = doubtHistory.map((turn) => `${turn.role}: ${turn.content}`).join("\n");
   if (context.length > 120000) {
@@ -73,6 +83,8 @@ export async function POST(request: Request) {
       subject: "Interactive doubt clarification",
       scope: "Current whiteboard lesson",
       language,
+      mode,
+      coding,
       sectionTitle,
       context,
       signal: request.signal,

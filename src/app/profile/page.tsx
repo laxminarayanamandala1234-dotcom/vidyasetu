@@ -16,6 +16,7 @@ import {
   UserRound,
 } from "lucide-react";
 import type { LanguageCode, StudentProfile } from "@/lib/types";
+import type { ExaminationSummary } from "@/lib/examination-data";
 import { persistSelectedSpeechLanguage } from "@/lib/speech";
 import { useSafeBack } from "@/lib/useSafeBack";
 
@@ -53,6 +54,15 @@ function defaultCourseBranch(profile: StudentProfile): string {
   if (profile.stream === "engineering") return `B.Tech ${profile.engBranch}`;
   if (profile.stream === "inter") return `Intermediate ${profile.interGroup}`;
   return `Class ${profile.schoolClass}`;
+}
+
+function GradeMetric({ label, value }: { label: string; value: string }) {
+  return (
+    <div className="min-w-0 rounded-lg border border-slate-100 bg-slate-50 px-3 py-2">
+      <p className="text-[9px] font-bold uppercase tracking-wide text-slate-500">{label}</p>
+      <p className="mt-0.5 break-words text-sm font-extrabold text-slate-900">{value}</p>
+    </div>
+  );
 }
 
 function formFromProfile(profile: StudentProfile): ProfileForm {
@@ -128,6 +138,9 @@ export default function ProfilePage() {
   const [error, setError] = useState<string | null>(null);
   const [toast, setToast] = useState<string | null>(null);
   const [reloadCount, setReloadCount] = useState(0);
+  const [gradeSummary, setGradeSummary] = useState<ExaminationSummary | null>(null);
+  const [gradeLoading, setGradeLoading] = useState(false);
+  const [gradeError, setGradeError] = useState("");
 
   useEffect(() => {
     let active = true;
@@ -197,6 +210,35 @@ export default function ProfilePage() {
       active = false;
     };
   }, [reloadCount]);
+
+  useEffect(() => {
+    if (authStatus !== "ready" || !profile) {
+      setGradeSummary(null);
+      return;
+    }
+    let active = true;
+    setGradeLoading(true);
+    setGradeError("");
+    void (async () => {
+      try {
+        const response = await fetch("/api/examination/summary", {
+          cache: "no-store",
+          credentials: "include",
+        });
+        const data = await response.json() as ExaminationSummary & { error?: string };
+        if (!response.ok) throw new Error(data.error || "Your Grade Card could not be loaded.");
+        if (active) setGradeSummary(data);
+      } catch (gradeLoadError) {
+        if (active) {
+          setGradeSummary(null);
+          setGradeError(gradeLoadError instanceof Error ? gradeLoadError.message : "Your Grade Card could not be loaded.");
+        }
+      } finally {
+        if (active) setGradeLoading(false);
+      }
+    })();
+    return () => { active = false; };
+  }, [authStatus, profile]);
 
   function updateField<K extends keyof ProfileForm>(key: K, value: ProfileForm[K]) {
     setForm((current) => (current ? { ...current, [key]: value } : current));
@@ -386,6 +428,58 @@ export default function ProfilePage() {
                   </div>
                 );
               })}
+            </section>
+
+            <section className="mb-6 rounded-2xl border border-indigo-200 bg-white p-5 shadow-sm sm:p-6" aria-labelledby="grade-card-title">
+              <div className="flex flex-wrap items-start justify-between gap-3">
+                <div>
+                  <p className="text-xs font-bold uppercase tracking-wide text-indigo-600">Official examinations only</p>
+                  <h2 id="grade-card-title" className="mt-1 text-xl font-extrabold">Cumulative Grade Card</h2>
+                  <p className="mt-1 text-xs text-slate-500">Practice retakes never change these official grades.</p>
+                </div>
+                <Link href="/examination" className="inline-flex min-h-11 items-center rounded-lg bg-indigo-600 px-3 text-xs font-bold text-white hover:bg-indigo-700">Open Daily Examination</Link>
+              </div>
+              {gradeLoading ? (
+                <div className="mt-5 flex items-center gap-2 text-sm text-slate-500"><Loader2 className="h-4 w-4 animate-spin" />Loading official grades…</div>
+              ) : gradeError ? (
+                <p role="status" className="mt-4 rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-xs font-semibold text-amber-900">{gradeError}</p>
+              ) : gradeSummary ? (
+                <>
+                  {gradeSummary.syncPending && <p role="status" className="mt-4 rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-xs font-semibold text-amber-900">DB sync pending: your grade data is using local fallback storage and may not survive a server restart.</p>}
+                  <div className="mt-5 grid grid-cols-2 gap-2 sm:grid-cols-3 lg:grid-cols-6">
+                    <GradeMetric label="Official Exams" value={String(gradeSummary.examsTaken)} />
+                    <GradeMetric label="Marks Earned" value={`${gradeSummary.totalMarksScored} / ${gradeSummary.totalPossibleMarks}`} />
+                    <GradeMetric label="Cumulative Average" value={`${gradeSummary.averagePercentage.toFixed(2)}%`} />
+                    <GradeMetric label="Overall Grade" value={gradeSummary.overallGrade || "—"} />
+                    <GradeMetric label="Average Grade Point" value={`${gradeSummary.averageGradePoint.toFixed(2)} / 10`} />
+                    <GradeMetric label="Highest Grade" value={gradeSummary.highestGrade || "—"} />
+                  </div>
+                  {gradeSummary.latestExam && (
+                    <div className="mt-4 flex flex-wrap items-center justify-between gap-2 rounded-xl bg-slate-50 px-3 py-2.5">
+                      <p className="text-xs font-semibold text-slate-700">Latest official result · {gradeSummary.latestExam.examDate} · {gradeSummary.latestExam.streamLabel}</p>
+                      <p className="text-xs font-extrabold text-indigo-800">{gradeSummary.latestExam.marksObtained}/{gradeSummary.latestExam.totalMarks} · {gradeSummary.latestExam.percentage.toFixed(2)}% · Grade {gradeSummary.latestExam.grade}</p>
+                    </div>
+                  )}
+                  {gradeSummary.history.length > 0 && (
+                    <div className="mt-4 overflow-x-auto rounded-xl border border-slate-100">
+                      <table className="w-full min-w-[480px] text-left text-xs">
+                        <thead className="bg-slate-50 text-[10px] uppercase tracking-wide text-slate-500">
+                          <tr><th className="px-3 py-2">Date</th><th className="px-3 py-2">Stream</th><th className="px-3 py-2">Marks</th><th className="px-3 py-2">Percentage</th><th className="px-3 py-2">Grade</th></tr>
+                        </thead>
+                        <tbody>
+                          {gradeSummary.history.map((exam) => (
+                            <tr key={exam.id} className="border-t border-slate-100 text-slate-700">
+                              <td className="px-3 py-2">{exam.examDate}</td><td className="px-3 py-2">{exam.streamLabel}</td><td className="px-3 py-2">{exam.marksObtained}/{exam.totalMarks}</td><td className="px-3 py-2">{exam.percentage.toFixed(2)}%</td><td className="px-3 py-2 font-extrabold text-indigo-700">{exam.grade}</td>
+                            </tr>
+                          ))}
+                        </tbody>
+                      </table>
+                    </div>
+                  )}
+                </>
+              ) : (
+                <div className="mt-4 rounded-xl bg-slate-50 p-4 text-sm text-slate-600">No official examinations have been completed yet. Take your first daily paper to start your Grade Card.</div>
+              )}
             </section>
 
             <section className="overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-sm">

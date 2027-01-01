@@ -123,21 +123,6 @@ function initializeSchema(db: DatabaseSync) {
       UNIQUE(user_id, topic_id)
     );
 
-    CREATE TABLE IF NOT EXISTS weak_topics (
-      id TEXT PRIMARY KEY,
-      user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
-      stream_key TEXT NOT NULL,
-      subject_id TEXT NOT NULL,
-      subject_name TEXT NOT NULL,
-      topic_id TEXT NOT NULL,
-      topic_title TEXT NOT NULL,
-      reason TEXT NOT NULL DEFAULT 'Needs Revision',
-      miss_count INTEGER NOT NULL DEFAULT 1,
-      status TEXT NOT NULL CHECK (status IN ('needs_revision', 'resolved')) DEFAULT 'needs_revision',
-      last_flagged_at TEXT NOT NULL DEFAULT (datetime('now')),
-      UNIQUE(user_id, topic_id)
-    );
-
     CREATE TABLE IF NOT EXISTS chat_messages (
       id TEXT PRIMARY KEY,
       user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
@@ -186,6 +171,41 @@ function initializeSchema(db: DatabaseSync) {
       PRIMARY KEY (user_id, track_key, game_level)
     );
 
+    CREATE TABLE IF NOT EXISTS daily_exams (
+      id TEXT PRIMARY KEY,
+      exam_date TEXT NOT NULL,
+      stream_key TEXT NOT NULL,
+      stream_label TEXT NOT NULL,
+      title TEXT NOT NULL,
+      duration_minutes INTEGER NOT NULL,
+      total_marks INTEGER NOT NULL,
+      questions_json TEXT NOT NULL,
+      created_at TEXT NOT NULL DEFAULT (datetime('now')),
+      UNIQUE (exam_date, stream_key)
+    );
+
+    CREATE TABLE IF NOT EXISTS exam_attempts (
+      id TEXT PRIMARY KEY,
+      user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+      daily_exam_id TEXT NOT NULL REFERENCES daily_exams(id) ON DELETE CASCADE,
+      exam_date TEXT NOT NULL,
+      stream_key TEXT NOT NULL,
+      is_official INTEGER NOT NULL DEFAULT 1 CHECK (is_official IN (0, 1)),
+      answers_json TEXT NOT NULL,
+      marks_obtained INTEGER NOT NULL,
+      total_marks INTEGER NOT NULL,
+      percentage REAL NOT NULL,
+      grade TEXT NOT NULL,
+      grade_point INTEGER NOT NULL,
+      passed INTEGER NOT NULL CHECK (passed IN (0, 1)),
+      correct_count INTEGER NOT NULL,
+      wrong_count INTEGER NOT NULL,
+      unanswered_count INTEGER NOT NULL,
+      time_taken_sec INTEGER NOT NULL DEFAULT 0,
+      tab_switch_count INTEGER NOT NULL DEFAULT 0,
+      submitted_at TEXT NOT NULL DEFAULT (datetime('now'))
+    );
+
     CREATE TABLE IF NOT EXISTS shared_snapshots (
       token TEXT PRIMARY KEY,
       user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
@@ -223,10 +243,14 @@ function initializeSchema(db: DatabaseSync) {
     );
 
     CREATE INDEX IF NOT EXISTS idx_study_plans_user ON study_plans(user_id);
-    CREATE INDEX IF NOT EXISTS idx_weak_topics_user ON weak_topics(user_id, status);
     CREATE INDEX IF NOT EXISTS idx_chat_messages_user ON chat_messages(user_id, created_at);
     CREATE INDEX IF NOT EXISTS idx_game_attempts_user ON game_attempts(user_id, created_at);
     CREATE INDEX IF NOT EXISTS idx_game_level_progress_user_track ON game_level_progress(user_id, track_key);
+    CREATE INDEX IF NOT EXISTS idx_daily_exams_date_stream ON daily_exams(exam_date, stream_key);
+    CREATE UNIQUE INDEX IF NOT EXISTS idx_exam_attempts_official_daily
+      ON exam_attempts(user_id, exam_date, stream_key) WHERE is_official = 1;
+    CREATE INDEX IF NOT EXISTS idx_exam_attempts_user_official
+      ON exam_attempts(user_id, is_official, submitted_at DESC);
     CREATE INDEX IF NOT EXISTS idx_sessions_token ON sessions(token_hash);
     CREATE INDEX IF NOT EXISTS idx_custom_syllabi_user_stream ON custom_syllabi(user_id, stream_key);
     CREATE INDEX IF NOT EXISTS idx_custom_notes_user_topic ON custom_topic_notes(user_id, topic_id);

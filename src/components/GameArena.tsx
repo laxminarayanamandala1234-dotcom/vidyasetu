@@ -25,6 +25,7 @@ import { NoteCardRenderer } from "./NoteCardRenderer";
 import { VideoExplanationButton } from "./VideoExplanationButton";
 import { questionContentHash } from "@/lib/question-hash";
 import { useBackOverlay } from "@/lib/useBackOverlay";
+import { ExamInvigilator, type InvigilatorState } from "./ExamInvigilator";
 
 interface GameLevelProgress {
   game_level: number;
@@ -537,11 +538,19 @@ export function GameArena({
     mode === "mcq" ? [10, 15] : [10, 15, 20, 25];
   const displayWrongCount = answerReview.filter((item) => item.selectedIndex >= 0 && !item.correct).length;
   const displaySkippedCount = answerReview.filter((item) => item.selectedIndex < 0).length;
+  const invigilatorState: InvigilatorState = finished
+    ? "reviewing"
+    : selectedOption !== null
+      ? selectedOption === currentItem?.correctIndex ? "encouraging" : "reassuring"
+      : "watching";
 
   return (
     <div className="grid gap-6 lg:grid-cols-12">
       {/* Left: Interactive Game Arena */}
       <div className="space-y-4 lg:col-span-8">
+        <div className="lg:hidden">
+          <ExamInvigilator language={language} state={invigilatorState} />
+        </div>
         <div className="rounded-2xl border border-slate-200 bg-white p-5 shadow-xs">
           <div className="mb-3 flex flex-wrap items-center justify-between gap-2 border-b border-slate-100 pb-3">
             <div className="text-xs font-semibold text-slate-600">
@@ -866,6 +875,7 @@ export function GameArena({
                       <p className="text-xs text-slate-700">{question.explanation}</p>
                       <div className="flex flex-wrap gap-2">
                         <VideoExplanationButton
+                          userId={profile.userId}
                           query={question.question}
                           subject={availableSubjects.find((subject) => subject.id === question.subjectId)?.name || "Academic study"}
                           scope={activeScopeLabel}
@@ -915,6 +925,7 @@ export function GameArena({
                   </div>
                   <div className="mt-3">
                     <VideoExplanationButton
+                      userId={profile.userId}
                       query={(currentItem as McqQuestion).question}
                       subject={availableSubjects.find((subject) => subject.id === currentItem.subjectId)?.name || "Academic study"}
                       scope={activeScopeLabel}
@@ -1004,6 +1015,9 @@ export function GameArena({
 
       {/* Right: Multi-User Leaderboard */}
       <div className="lg:col-span-4">
+        <div className="mb-4 hidden lg:block">
+          <ExamInvigilator language={language} state={invigilatorState} />
+        </div>
         <div className="rounded-2xl border border-slate-200 bg-white p-5 shadow-xs">
           <div className="mb-3 flex items-center gap-2 text-sm font-bold text-slate-900">
             <Trophy className="h-4 w-4 text-amber-500" />

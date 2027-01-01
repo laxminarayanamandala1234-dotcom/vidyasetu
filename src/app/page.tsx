@@ -8,6 +8,7 @@ import {
   BookOpen,
   BookOpenCheck,
   CalendarClock,
+  ClipboardList,
   Code2,
   Gamepad2,
   GraduationCap,
@@ -401,6 +402,13 @@ export default function HomePage() {
             );
           })}
           <Link
+            href="/examination"
+            className="inline-flex min-h-10 shrink-0 items-center gap-1.5 rounded-xl border border-emerald-200 bg-emerald-50 px-3.5 py-2 text-xs font-bold text-emerald-800 transition hover:bg-emerald-100"
+          >
+            <ClipboardList className="h-3.5 w-3.5" />
+            <span>Daily Exam</span>
+          </Link>
+          <Link
             href="/coding"
             className="inline-flex min-h-10 shrink-0 items-center gap-1.5 rounded-xl bg-slate-900 px-3.5 py-2 text-xs font-bold text-white transition hover:bg-indigo-700"
           >
@@ -535,12 +543,13 @@ export default function HomePage() {
       </footer>
       <nav
         aria-label="Mobile navigation"
-        className="fixed inset-x-0 bottom-0 z-40 grid grid-cols-5 border-t border-slate-200 bg-white/95 px-1 pt-1 pb-[calc(env(safe-area-inset-bottom)+0.25rem)] shadow-[0_-4px_16px_rgba(15,23,42,0.08)] backdrop-blur sm:hidden"
+        className="fixed inset-x-0 bottom-0 z-40 grid grid-cols-6 border-t border-slate-200 bg-white/95 px-1 pt-1 pb-[calc(env(safe-area-inset-bottom)+0.25rem)] shadow-[0_-4px_16px_rgba(15,23,42,0.08)] backdrop-blur sm:hidden"
       >
         {[
           { label: "Home", icon: Home, action: () => { setActiveTab("syllabus"); setMobileSearchActive(false); }, active: activeTab === "syllabus" && !mobileSearchActive },
           { label: "Search", icon: Search, action: () => { setActiveTab("syllabus"); setMobileSearchActive(true); window.setTimeout(() => document.getElementById("search-panel")?.scrollIntoView({ behavior: "smooth", block: "start" }), 50); }, active: activeTab === "syllabus" && mobileSearchActive },
           { label: "Chat", icon: MessageSquareText, action: () => { setActiveTab("chat"); setMobileSearchActive(false); }, active: activeTab === "chat" },
+          { label: "Exam", icon: ClipboardList, action: () => router.push("/examination"), active: false },
           { label: "Coding", icon: Code2, action: () => { setMobileSearchActive(false); router.push("/coding"); }, active: false },
           { label: "Games", icon: Gamepad2, action: () => { setActiveTab("games"); setMobileSearchActive(false); }, active: activeTab === "games" },
         ].map(({ label, icon: Icon, action, active }) => (

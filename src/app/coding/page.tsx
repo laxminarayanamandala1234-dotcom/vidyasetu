@@ -2,13 +2,14 @@
 
 import React, { useEffect, useState } from "react";
 import { CodingLab } from "@/components/CodingLab";
-import type { StudentProfile } from "@/lib/types";
+import type { LanguageCode, StudentProfile } from "@/lib/types";
 import { AUTH_LOGOUT_STORAGE_KEY } from "@/lib/auth-events";
 
 export default function CodingPage() {
   const [userId, setUserId] = useState<string | null>(null);
   const [userName, setUserName] = useState<string | undefined>(undefined);
   const [scopeLabel, setScopeLabel] = useState<string | undefined>(undefined);
+  const [preferredLanguage, setPreferredLanguage] = useState<LanguageCode>("en");
   const [sessionLoading, setSessionLoading] = useState(true);
 
   useEffect(() => {
@@ -26,6 +27,7 @@ export default function CodingPage() {
         const profile = data.profile;
         setUserId(profile.userId);
         setUserName(profile.fullName);
+        setPreferredLanguage(profile.preferredLanguage || "en");
         const label =
           profile.stream === "school"
             ? `${profile.schoolBoard || "TS"} • Class ${profile.schoolClass}th`
@@ -47,6 +49,7 @@ export default function CodingPage() {
       setUserId(`guest-${window.crypto.randomUUID()}`);
       setUserName(undefined);
       setScopeLabel(undefined);
+      setPreferredLanguage("en");
     };
     window.addEventListener("storage", handleLogout);
     return () => {
@@ -61,7 +64,7 @@ export default function CodingPage() {
 
   return (
     <div className="min-h-dvh w-full max-w-[100vw] overflow-x-hidden bg-slate-950">
-      <CodingLab key={userId} userId={userId} userName={userName} scopeLabel={scopeLabel} />
+      <CodingLab key={userId} userId={userId} userName={userName} scopeLabel={scopeLabel} preferredLanguage={preferredLanguage} />
     </div>
   );
 }

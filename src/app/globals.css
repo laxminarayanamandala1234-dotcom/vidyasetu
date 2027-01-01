@@ -27,6 +27,135 @@ body {
   -webkit-font-smoothing: antialiased;
 }
 
+.teacher-body-breathe {
+  transform-box: fill-box;
+  transform-origin: center bottom;
+  animation: teacher-breathe 2.8s ease-in-out infinite;
+  will-change: transform;
+}
+
+.teacher-portrait {
+  transform-origin: center bottom;
+  animation: teacher-portrait-breathe 2.8s ease-in-out infinite;
+  will-change: transform;
+}
+
+.teacher-portrait-writing {
+  animation-name: teacher-portrait-writing;
+  animation-duration: 850ms;
+}
+
+.teacher-portrait-explaining {
+  animation-name: teacher-portrait-speaking;
+  animation-duration: 850ms;
+}
+
+.teacher-portrait-asking {
+  animation-name: teacher-portrait-asking;
+  animation-duration: 900ms;
+}
+
+.teacher-portrait-listening {
+  animation-name: teacher-portrait-listening;
+  animation-duration: 1s;
+}
+
+.teacher-portrait-happy {
+  animation-name: teacher-portrait-happy;
+  animation-duration: 650ms;
+}
+
+.chalkboard-pointer {
+  transition: transform 80ms linear;
+  will-change: transform;
+}
+
+@keyframes teacher-portrait-breathe {
+  0%,
+  100% {
+    transform: scaleY(1);
+  }
+
+  50% {
+    transform: scaleY(1.015);
+  }
+}
+
+@keyframes teacher-portrait-writing {
+  0%,
+  100% {
+    transform: rotate(0);
+  }
+
+  50% {
+    transform: translateX(2px) rotate(1deg);
+  }
+}
+
+@keyframes teacher-portrait-speaking {
+  0%,
+  100% {
+    transform: translateY(0) scale(1);
+  }
+
+  50% {
+    transform: translateY(-2px) scale(1.01);
+  }
+}
+
+@keyframes teacher-portrait-asking {
+  0%,
+  100% {
+    transform: rotate(0);
+  }
+
+  @keyframes teacher-portrait-listening {
+    0%,
+    100% {
+      transform: rotate(0);
+    }
+
+    50% {
+      transform: rotate(-1deg);
+    }
+  }
+
+  50% {
+    transform: rotate(-1.5deg);
+  }
+}
+
+@keyframes teacher-portrait-happy {
+  0%,
+  100% {
+    transform: translateY(0);
+  }
+
+  50% {
+    transform: translateY(-3px);
+  }
+}
+
+@keyframes teacher-breathe {
+  0%,
+  100% {
+    transform: scaleY(1);
+  }
+
+  50% {
+    transform: scaleY(1.025);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .teacher-body-breathe,
+  .teacher-portrait,
+  .chalkboard-pointer {
+    animation: none;
+    transition: none;
+  }
+}
+
 @supports (padding: env(safe-area-inset-bottom)) {
   body {
     padding-bottom: env(safe-area-inset-bottom);

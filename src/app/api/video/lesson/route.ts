@@ -1,6 +1,6 @@
 import { NextResponse } from "next/server";
 import { ensureUserProfile, getAuthenticatedUserId } from "@/lib/auth";
-import { generateBoardSlides, LESSON_LANGUAGES } from "@/lib/ai-lesson";
+import { generateBoardSlides, LESSON_LANGUAGES, validateCodingLessonContext, type LessonMode } from "@/lib/ai-lesson";
 import { checkRateLimitStrict } from "@/lib/rate-limit";
 import type { LanguageCode } from "@/lib/types";
 
@@ -12,7 +12,7 @@ const LANGUAGES = new Set<LanguageCode>(Object.keys(LESSON_LANGUAGES) as Languag
 export async function POST(request: Request) {
   const userId = await getAuthenticatedUserId();
   if (!userId) return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
-  ensureUserProfile({ userId });
+  const profile = ensureUserProfile({ userId });
   const rate = await checkRateLimitStrict(`video-lesson:${userId}`, 12, 60_000);
   if (!rate.available) {
     return NextResponse.json({ error: "Lesson generation is temporarily unavailable because its rate limit cannot be enforced." }, { status: 503 });
@@ -38,9 +38,19 @@ export async function POST(request: Request) {
   const sourceText = typeof input.sourceText === "string" ? input.sourceText.trim().slice(0, 9000) : topic;
   const subject = typeof input.subject === "string" ? input.subject.trim().slice(0, 140) : "Academic study";
   const scope = typeof input.scope === "string" ? input.scope.trim().slice(0, 180) : "General curriculum";
-  const language = typeof input.language === "string" ? input.language as LanguageCode : "en";
+  const language = input.language === undefined
+    ? profile.preferredLanguage
+    : typeof input.language === "string" ? input.language as LanguageCode : null;
+  const mode: LessonMode = input.mode === undefined ? "academic" : input.mode === "coding" ? "coding" : "academic";
+  const coding = mode === "coding" ? validateCodingLessonContext(input.coding) || undefined : undefined;
+  if (input.mode !== undefined && input.mode !== "academic" && input.mode !== "coding") {
+    return NextResponse.json({ error: "Unsupported lesson mode." }, { status: 400 });
+  }
   if (!topic) return NextResponse.json({ error: "Enter a topic or question for the lesson." }, { status: 400 });
-  if (!LANGUAGES.has(language)) return NextResponse.json({ error: "Unsupported lesson language." }, { status: 400 });
+  if (!language || !LANGUAGES.has(language)) return NextResponse.json({ error: "Unsupported lesson language." }, { status: 400 });
+  if (mode === "coding" && !coding) {
+    return NextResponse.json({ error: "Coding lessons need a supported language, filename, and source code up to 30,000 characters." }, { status: 400 });
+  }
 
   try {
     const slides = await generateBoardSlides({
@@ -49,6 +59,8 @@ export async function POST(request: Request) {
       subject,
       scope,
       language,
+      mode,
+      coding,
       signal: request.signal,
     });
     return NextResponse.json(

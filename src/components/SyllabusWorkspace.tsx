@@ -681,6 +681,7 @@ export function SyllabusWorkspace({
                   return (
                     <NoteDetailsBody
                       key={unitNote.topicId}
+                      userId={profile.userId}
                       note={unitNote}
                       subtopics={matchedTopic?.subtopics || []}
                       preferredLanguage={speechLanguage}
@@ -701,6 +702,7 @@ export function SyllabusWorkspace({
             </div>
           ) : (
             <NoteDetailsBody
+              userId={profile.userId}
               note={note}
               subtopics={activeTopic?.subtopics || []}
               preferredLanguage={speechLanguage}
@@ -736,6 +738,7 @@ function noteSpeechText(note: TopicNoteContent, answerDepth: AnswerDepth): strin
 }
 
 function NoteDetailsBody({
+  userId,
   note,
   subtopics,
   preferredLanguage,
@@ -746,6 +749,7 @@ function NoteDetailsBody({
   onJumpToGame,
   compactActions = false,
 }: {
+  userId: string;
   note: TopicNoteContent;
   subtopics: string[];
   preferredLanguage: LanguageCode;
@@ -833,6 +837,7 @@ function NoteDetailsBody({
             ]}
           />
           <VideoExplanationButton
+            userId={userId}
             query={note.topicTitle}
             subject={note.subjectName}
             scope={scopeLabel}
@@ -985,7 +990,7 @@ function NoteDetailsBody({
                   Q{i + 1}. {qa.question}
                 </summary>
                 <p className="mt-2 whitespace-pre-wrap leading-relaxed text-slate-700">{qa.answer}</p>
-                <VideoExplanationButton query={qa.question} subject={note.subjectName} scope={scopeLabel} sourceText={`${qa.question}\n${qa.answer}`} language={preferredLanguage} label="Watch explanation" />
+                <VideoExplanationButton userId={userId} query={qa.question} subject={note.subjectName} scope={scopeLabel} sourceText={`${qa.question}\n${qa.answer}`} language={preferredLanguage} label="Watch explanation" />
               </details>
             ))}
           </div>
@@ -1000,7 +1005,7 @@ function NoteDetailsBody({
                   Q{i + 1}. {qa.question}
                 </summary>
                 <p className="mt-2 whitespace-pre-wrap leading-relaxed text-slate-700">{qa.answer}</p>
-                <VideoExplanationButton query={qa.question} subject={note.subjectName} scope={scopeLabel} sourceText={`${qa.question}\n${qa.answer}`} language={preferredLanguage} label="Watch explanation" />
+                <VideoExplanationButton userId={userId} query={qa.question} subject={note.subjectName} scope={scopeLabel} sourceText={`${qa.question}\n${qa.answer}`} language={preferredLanguage} label="Watch explanation" />
               </details>
             ))}
           </div>
@@ -1015,7 +1020,7 @@ function NoteDetailsBody({
                   Q{i + 1}. {qa.question}
                 </summary>
                 <p className="mt-2 whitespace-pre-wrap leading-relaxed text-slate-700">{qa.answer}</p>
-                <VideoExplanationButton query={qa.question} subject={note.subjectName} scope={scopeLabel} sourceText={`${qa.question}\n${qa.answer}`} language={preferredLanguage} label="Watch explanation" />
+                <VideoExplanationButton userId={userId} query={qa.question} subject={note.subjectName} scope={scopeLabel} sourceText={`${qa.question}\n${qa.answer}`} language={preferredLanguage} label="Watch explanation" />
               </details>
             ))}
           </div>
@@ -1041,6 +1046,7 @@ function NoteDetailsBody({
                     {yt.channel && <div className="text-[10px] font-medium text-slate-500">{yt.channel}</div>}
                   </div>
                   <VideoExplanationButton
+                    userId={userId}
                     query={yt.title}
                     subject={note.subjectName}
                     scope={scopeLabel}

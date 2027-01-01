@@ -21,6 +21,7 @@ import {
   Terminal,
   Trash2,
   X,
+  Video,
   Zap,
 } from "lucide-react";
 import {
@@ -66,6 +67,10 @@ import { ExtensionsPanel } from "@/components/ExtensionsPanel";
 import { ProgramFinderPanel } from "@/components/ProgramFinderPanel";
 import { XmlJsonTree } from "@/components/XmlJsonTree";
 import { useBackOverlay } from "@/lib/useBackOverlay";
+import { AITeacherWhiteboard } from "@/components/AITeacherWhiteboard";
+import { useSelectedSpeechLanguage } from "@/lib/speech";
+import type { LanguageCode } from "@/lib/types";
+import type { CodingLessonContext } from "@/lib/ai-lesson";
 
 const MonacoEditor = dynamic(() => import("@monaco-editor/react"), {
   ssr: false,
@@ -88,6 +93,7 @@ interface CodingLabProps {
   userId: string;
   userName?: string;
   scopeLabel?: string;
+  preferredLanguage: LanguageCode;
 }
 
 interface CodeRunSnapshot {
@@ -158,12 +164,13 @@ function formatMsBadge(ms: number): string {
   return `${(ms / 1000).toFixed(2)}s`;
 }
 
-export function CodingLab({ userId, userName, scopeLabel }: CodingLabProps) {
+export function CodingLab({ userId, userName, scopeLabel, preferredLanguage }: CodingLabProps) {
   const safeUid = userId || "anon";
   const workspaceKey = `vidyasetu:coding:workspace:${safeUid}`;
   const snippetsKey = `vidyasetu:coding:snippets:${safeUid}`;
   const settingsKey = `vidyasetu:coding:settings:${safeUid}`;
   const runCountKey = `vidyasetu:coding:runs:${safeUid}`;
+  const [teachingLanguage] = useSelectedSpeechLanguage(preferredLanguage, safeUid);
 
   // Multi-tab workspace state
   const [tabs, setTabs] = useState<OpenEditorTab[]>(() => [createInitialTab("c")]);
@@ -215,6 +222,7 @@ export function CodingLab({ userId, userName, scopeLabel }: CodingLabProps) {
   const [tutorLoading, setTutorLoading] = useState(false);
   const [tutorText, setTutorText] = useState("");
   const [tutorError, setTutorError] = useState<string | null>(null);
+  const [codingLessonOpen, setCodingLessonOpen] = useState(false);
   useBackOverlay(mobileSidebarOpen, () => setMobileSidebarOpen(false));
   useBackOverlay(commandOpen, () => setCommandOpen(false));
   useBackOverlay(fileModal.open, () => setFileModal((current) => ({ ...current, open: false })));
@@ -249,6 +257,34 @@ export function CodingLab({ userId, userName, scopeLabel }: CodingLabProps) {
   const jsCode = activeTab.js || "";
   const stdin = activeTab.stdin || "";
   const isDark = settings.theme === "vs-dark";
+  const latestRun = runSnapshot?.tabId === activeTab.id ? runSnapshot : null;
+  const latestRunResult = latestRun ? runResult : null;
+  const codingLessonContext = useMemo<CodingLessonContext>(() => ({
+    language: langMeta.label,
+    filename: activeTab.filename,
+    code,
+    sampleInput: stdin,
+    lastRunInput: latestRun?.stdin || "",
+    relatedCode: language === "html"
+      ? [`CSS:\n${cssCode}`, `JavaScript:\n${jsCode}`].filter((part) => part.trim()).join("\n\n")
+      : "",
+    runOutput: latestRunResult?.stdout || "",
+    runError: latestRunResult && latestRunResult.status !== "success"
+      ? [latestRunResult.status_label, latestRunResult.compile_output, latestRunResult.stderr].filter(Boolean).join("\n").slice(0, 4_000)
+      : "",
+    lastRunCode: latestRun?.code || "",
+  }), [
+    activeTab.filename,
+    code,
+    stdin,
+    latestRun?.stdin,
+    latestRun?.code,
+    langMeta.label,
+    language,
+    cssCode,
+    jsCode,
+    latestRunResult,
+  ]);
   const editorOptions = useMemo(
     () => ({
       fontSize,
@@ -1749,6 +1785,19 @@ export function CodingLab({ userId, userName, scopeLabel }: CodingLabProps) {
               : "Run"}
           </button>
 
+          <button
+            type="button"
+            onClick={() => setCodingLessonOpen(true)}
+            aria-label="Explain Code & Algorithm (Video)"
+            title="Explain Code & Algorithm (Video)"
+            className="inline-flex min-h-10 items-center gap-1.5 rounded-md bg-emerald-600 px-2.5 py-2 text-[11px] font-extrabold text-white shadow-sm hover:bg-emerald-500 sm:px-3"
+          >
+            <Video className="h-3.5 w-3.5 shrink-0" />
+            <span className="sm:hidden">Explain Video</span>
+            <span className="hidden sm:inline lg:hidden">Explain Code &amp; Algorithm</span>
+            <span className="hidden lg:inline">Explain Code &amp; Algorithm (Video)</span>
+          </button>
+
           {running && (
             <button
               type="button"
@@ -2581,6 +2630,20 @@ export function CodingLab({ userId, userName, scopeLabel }: CodingLabProps) {
         <div className="fixed right-4 bottom-4 z-50 rounded-lg border border-indigo-500/40 bg-slate-900 px-3 py-2 text-xs font-semibold text-white shadow-2xl">
           {toast}
         </div>
+      )}
+
+      {codingLessonOpen && (
+        <AITeacherWhiteboard
+          userId={safeUid}
+          query={`Explain this ${langMeta.label} program and algorithm`}
+          subject="Computer Science & Programming"
+          scope={scopeLabel || "Coding Lab"}
+          sourceText={`Active file: ${activeTab.filename}\nProgramming language: ${langMeta.label}`}
+          language={teachingLanguage}
+          mode="coding"
+          codingContext={codingLessonContext}
+          onClose={() => setCodingLessonOpen(false)}
+        />
       )}
     </div>
   );
