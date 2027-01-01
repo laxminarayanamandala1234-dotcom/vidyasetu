@@ -1,7 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useState } from "react";
-import { BCP47_BY_LANG } from "./useVoiceRecognition";
+import { BCP47_BY_LANG } from "./useVoiceInput";
 import type { LanguageCode } from "./types";
 
 const LANGUAGE_CHANGED_EVENT = "vidyasetu:language-changed";

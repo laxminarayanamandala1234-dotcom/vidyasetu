@@ -3,10 +3,8 @@
 import React, { useEffect, useState } from "react";
 import dynamic from "next/dynamic";
 import {
-  AlertTriangle,
   Award,
   BookOpenCheck,
-  Check,
   ChevronDown,
   ChevronUp,
   Download,
@@ -63,14 +61,6 @@ interface SyllabusWorkspaceProps {
   selectedTopicId: string;
   onSelectSubject: (subjectId: string) => void;
   onSelectTopic: (topicId: string) => void;
-  onFlagWeakTopic: (payload: {
-    subjectId: string;
-    subjectName: string;
-    topicId: string;
-    topicTitle: string;
-    reason: string;
-    scheduleRefresher?: boolean;
-  }) => Promise<void>;
   onRefreshSyllabus?: () => Promise<void>;
   onAskTutorAboutNote?: (note: { title: string; snippet: string; subject?: string }) => void;
   onJumpToGame: () => void;
@@ -96,7 +86,6 @@ export function SyllabusWorkspace({
   selectedTopicId,
   onSelectSubject,
   onSelectTopic,
-  onFlagWeakTopic,
   onRefreshSyllabus,
   onAskTutorAboutNote,
   onJumpToGame,
@@ -109,7 +98,6 @@ export function SyllabusWorkspace({
   const [allSubjectNotes, setAllSubjectNotes] = useState<TopicNoteContent[]>([]);
   const [loadingNote, setLoadingNote] = useState(false);
   const [loadingAllNotes, setLoadingAllNotes] = useState(false);
-  const [flaggedFeedback, setFlaggedFeedback] = useState(false);
   const [showAllUnitsGrid, setShowAllUnitsGrid] = useState(true);
 
   const activeSubject = subjects.find((s) => s.id === selectedSubjectId) || subjects[0] || null;
@@ -211,20 +199,6 @@ export function SyllabusWorkspace({
     a.download = `${note.topicId}-revision-sheet.md`;
     a.click();
     URL.revokeObjectURL(url);
-  }
-
-  async function handleNeedsRevision(scheduleRefresher = false) {
-    if (!note) return;
-    await onFlagWeakTopic({
-      subjectId: note.subjectId,
-      subjectName: note.subjectName,
-      topicId: note.topicId,
-      topicTitle: note.topicTitle,
-      reason: scheduleRefresher ? "Flagged + Scheduled Refresher" : "Marked Needs Revision",
-      scheduleRefresher,
-    });
-    setFlaggedFeedback(true);
-    setTimeout(() => setFlaggedFeedback(false), 2500);
   }
 
   const unitNoun =
@@ -714,8 +688,6 @@ export function SyllabusWorkspace({
                       answerDepth={answerDepth}
                       onChangeAnswerDepth={setAnswerDepth}
                       onDownload={downloadRevisionSheet}
-                      onFlagRevision={handleNeedsRevision}
-                      flaggedFeedback={flaggedFeedback}
                       onJumpToGame={onJumpToGame}
                       compactActions
                     />
@@ -736,8 +708,6 @@ export function SyllabusWorkspace({
               answerDepth={answerDepth}
               onChangeAnswerDepth={setAnswerDepth}
               onDownload={downloadRevisionSheet}
-              onFlagRevision={handleNeedsRevision}
-              flaggedFeedback={flaggedFeedback}
               onJumpToGame={onJumpToGame}
             />
           )}
@@ -773,8 +743,6 @@ function NoteDetailsBody({
   answerDepth,
   onChangeAnswerDepth,
   onDownload,
-  onFlagRevision,
-  flaggedFeedback,
   onJumpToGame,
   compactActions = false,
 }: {
@@ -785,8 +753,6 @@ function NoteDetailsBody({
   answerDepth: AnswerDepth;
   onChangeAnswerDepth: (d: AnswerDepth) => void;
   onDownload: () => void;
-  onFlagRevision: (scheduleRefresher?: boolean) => Promise<void>;
-  flaggedFeedback: boolean;
   onJumpToGame: () => void;
   compactActions?: boolean;
 }) {
@@ -898,19 +864,6 @@ function NoteDetailsBody({
             >
               <Download className="h-3.5 w-3.5 text-indigo-600" />
               Export Sheet (.md)
-            </button>
-
-            <button
-              type="button"
-              onClick={() => onFlagRevision(true)}
-              className="inline-flex items-center gap-1.5 rounded-lg border border-amber-200 bg-amber-50 px-3 py-1.5 text-xs font-semibold text-amber-800 hover:bg-amber-100"
-            >
-              {flaggedFeedback ? (
-                <Check className="h-3.5 w-3.5 text-emerald-600" />
-              ) : (
-                <AlertTriangle className="h-3.5 w-3.5" />
-              )}
-              {flaggedFeedback ? "Added to Revision + Planner!" : "Needs Revision"}
             </button>
 
             <button

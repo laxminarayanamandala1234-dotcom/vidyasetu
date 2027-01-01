@@ -4,7 +4,6 @@ import React, { useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import {
-  AlertTriangle,
   Bell,
   BookOpen,
   BookOpenCheck,
@@ -27,13 +26,12 @@ import { StudyChatBox, type ActiveNoteContextPayload } from "@/components/StudyC
 import { StudyPlannerTimer } from "@/components/StudyPlannerTimer";
 import { SyllabusWorkspace } from "@/components/SyllabusWorkspace";
 import { ThemeToggle } from "@/components/ThemeToggle";
-import { WeakTopicsPanel } from "@/components/WeakTopicsPanel";
-import type { StudentProfile, StudyPlanBlock, SyllabusMode, SyllabusSubject, WeakTopicItem } from "@/lib/types";
+import type { StudentProfile, StudyPlanBlock, SyllabusMode, SyllabusSubject } from "@/lib/types";
 import { useBackOverlay } from "@/lib/useBackOverlay";
 import { AUTH_LOGOUT_STORAGE_KEY } from "@/lib/auth-events";
 import { cacheProfile, clearCachedProfile, readCachedProfile } from "@/lib/profile-cache";
 
-type TabId = "syllabus" | "planner" | "weak" | "chat" | "games" | "homework";
+type TabId = "syllabus" | "planner" | "chat" | "games" | "homework";
 
 export default function HomePage() {
   const router = useRouter();
@@ -54,7 +52,6 @@ export default function HomePage() {
   useBackOverlay(editingStream, () => setEditingStream(false));
 
   const [blocks, setBlocks] = useState<StudyPlanBlock[]>([]);
-  const [weakItems, setWeakItems] = useState<WeakTopicItem[]>([]);
   useBackOverlay(activeTab === "homework", () => setActiveTab("syllabus"));
   useBackOverlay(mobileSearchActive, () => setMobileSearchActive(false));
 
@@ -101,10 +98,9 @@ export default function HomePage() {
       competitiveTrack: activeProfile.competitiveTrack,
     });
 
-    const [sylRes, planRes, weakRes] = await Promise.all([
+    const [sylRes, planRes] = await Promise.all([
       fetch(`/api/syllabus?${params.toString()}`),
       fetch(`/api/planner?mode=${encodeURIComponent(mode)}`),
-      fetch(`/api/weak-topics?mode=${encodeURIComponent(mode)}`),
     ]);
 
     if (sylRes.ok) {
@@ -131,10 +127,6 @@ export default function HomePage() {
       setBlocks(planData.blocks || []);
     }
 
-    if (weakRes.ok) {
-      const weakData = (await weakRes.json()) as { items: WeakTopicItem[] };
-      setWeakItems(weakData.items || []);
-    }
   }
 
   useEffect(() => {
@@ -165,7 +157,6 @@ export default function HomePage() {
       setProfile(null);
       setSubjects([]);
       setBlocks([]);
-      setWeakItems([]);
       setSelectedSubjectId("");
       setSelectedTopicId("");
       setActiveNoteContext(null);
@@ -206,40 +197,19 @@ export default function HomePage() {
     }
   }
 
-  async function refreshPlannerAndWeak(mode: SyllabusMode = syllabusMode) {
-    const [planRes, weakRes, profRes] = await Promise.all([
+  async function refreshPlannerAndProfile(mode: SyllabusMode = syllabusMode) {
+    const [planRes, profRes] = await Promise.all([
       fetch(`/api/planner?mode=${encodeURIComponent(mode)}`),
-      fetch(`/api/weak-topics?mode=${encodeURIComponent(mode)}`),
       fetch("/api/profile", { credentials: "include" }),
     ]);
     if (planRes.ok) {
       const d = (await planRes.json()) as { blocks: StudyPlanBlock[] };
       setBlocks(d.blocks || []);
     }
-    if (weakRes.ok) {
-      const d = (await weakRes.json()) as { items: WeakTopicItem[] };
-      setWeakItems(d.items || []);
-    }
     if (profRes.ok) {
       const d = (await profRes.json()) as { profile: StudentProfile };
       if (d.profile) setProfile(d.profile);
     }
-  }
-
-  async function handleFlagWeakTopic(payload: {
-    subjectId: string;
-    subjectName: string;
-    topicId: string;
-    topicTitle: string;
-    reason: string;
-    scheduleRefresher?: boolean;
-  }) {
-    await fetch("/api/weak-topics", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ ...payload, syllabusMode }),
-    });
-    await refreshPlannerAndWeak(syllabusMode);
   }
 
   async function handleLogout() {
@@ -258,7 +228,6 @@ export default function HomePage() {
       setProfile(null);
       setSubjects([]);
       setBlocks([]);
-      setWeakItems([]);
       setSelectedSubjectId("");
       setSelectedTopicId("");
       setActiveNoteContext(null);
@@ -308,7 +277,6 @@ export default function HomePage() {
 
   const activeSubject = subjects.find((s) => s.id === selectedSubjectId) || subjects[0] || null;
   const activeTopic = activeSubject?.topics.find((topic) => topic.id === selectedTopicId) || activeSubject?.topics[0] || null;
-  const activeWeakCount = weakItems.filter((i) => i.status === "needs_revision").length;
 
   const streamDisplay =
     syllabusMode === "competitive"
@@ -327,7 +295,6 @@ export default function HomePage() {
     { id: "syllabus", label: "Syllabus & Notes", icon: BookOpen },
     { id: "homework", label: "Homework Solver", icon: BookOpenCheck },
     { id: "planner", label: "Planner & Focus", icon: CalendarClock, badge: blocks.filter((b) => !b.completed).length },
-    { id: "weak", label: "Weak Topics", icon: AlertTriangle, badge: activeWeakCount },
     { id: "chat", label: "Chat with VidyaSetu", icon: MessageSquareText },
     { id: "games", label: "Game Arena", icon: Gamepad2 },
   ];
@@ -484,7 +451,6 @@ export default function HomePage() {
               selectedTopicId={selectedTopicId}
               onSelectSubject={setSelectedSubjectId}
               onSelectTopic={setSelectedTopicId}
-              onFlagWeakTopic={handleFlagWeakTopic}
               onRefreshSyllabus={() => loadWorkspaceData(profile, syllabusMode)}
               onAskTutorAboutNote={(noteCtx) => {
                 setActiveNoteContext(noteCtx);
@@ -514,20 +480,7 @@ export default function HomePage() {
             scopeLabel={streamDisplay}
             subjects={subjects}
             blocks={blocks}
-            onRefresh={() => refreshPlannerAndWeak(syllabusMode)}
-          />
-        )}
-
-        {activeTab === "weak" && (
-          <WeakTopicsPanel
-            scopeLabel={streamDisplay}
-            items={weakItems}
-            onRefresh={() => refreshPlannerAndWeak(syllabusMode)}
-            onOpenTopic={(subId, topId) => {
-              setSelectedSubjectId(subId);
-              setSelectedTopicId(topId);
-              setActiveTab("syllabus");
-            }}
+            onRefresh={() => refreshPlannerAndProfile(syllabusMode)}
           />
         )}
 
@@ -563,7 +516,7 @@ export default function HomePage() {
             syllabusMode={syllabusMode}
             activeSubject={activeSubject}
             activeTopicId={selectedTopicId}
-            onScoreRecorded={() => refreshPlannerAndWeak(syllabusMode)}
+            onScoreRecorded={() => refreshPlannerAndProfile(syllabusMode)}
             onAskTutor={(prompt) => {
               setQueuedChatPrompt(prompt);
               setActiveTab("chat");

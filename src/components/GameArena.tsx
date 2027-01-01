@@ -1,7 +1,7 @@
 "use client";
 
-import React, { useEffect, useMemo, useRef, useState } from "react";
-import { Award, CheckCircle2, Code2, Flame, HelpCircle, RotateCcw, Timer, Trophy, XCircle, Sparkles } from "lucide-react";
+import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { Award, CheckCircle2, Code2, Flame, HelpCircle, LockKeyhole, RotateCcw, Star, Timer, Trophy, XCircle, Sparkles } from "lucide-react";
 import {
   getCurriculumScopeOptions,
   getCurriculumSubjects,
@@ -24,6 +24,15 @@ import { WhatsAppShareButton } from "./WhatsAppShareButton";
 import { NoteCardRenderer } from "./NoteCardRenderer";
 import { VideoExplanationButton } from "./VideoExplanationButton";
 import { questionContentHash } from "@/lib/question-hash";
+import { useBackOverlay } from "@/lib/useBackOverlay";
+
+interface GameLevelProgress {
+  game_level: number;
+  best_stars: number;
+  best_score: number;
+  unlocked: boolean;
+  attempts: number;
+}
 
 interface GameArenaProps {
   profile: StudentProfile;
@@ -52,7 +61,18 @@ export function GameArena({
   const [level, setLevel] = useState(initialLevel);
   const [subjectId, setSubjectId] = useState("all");
   const [topicId, setTopicId] = useState("all");
-  const [difficulty, setDifficulty] = useState<"Easy" | "Medium" | "Hard" | "Mixed">("Mixed");
+  const [gameLevel, setGameLevel] = useState(1);
+  const [levelProgress, setLevelProgress] = useState<GameLevelProgress[]>(
+    Array.from({ length: 10 }, (_, index) => ({
+      game_level: index + 1,
+      best_stars: 0,
+      best_score: 0,
+      unlocked: index === 0,
+      attempts: 0,
+    }))
+  );
+  const [progressTrackKey, setProgressTrackKey] = useState("");
+  const difficulty = gameLevel <= 3 ? "Easy" : gameLevel <= 6 ? "Medium" : "Hard";
   const [language, setLanguage] = useState<LanguageCode>(profile.preferredLanguage);
   const [timerEnabled, setTimerEnabled] = useState(true);
   const [roundSeed, setRoundSeed] = useState(1);
@@ -65,19 +85,25 @@ export function GameArena({
   const [index, setIndex] = useState(0);
   const [selectedOption, setSelectedOption] = useState<number | null>(null);
   const [score, setScore] = useState(0);
+  const [scorePoints, setScorePoints] = useState(0);
+  const [answerReview, setAnswerReview] = useState<
+    { question: McqQuestion; selectedIndex: number; correct: boolean; points: number }[]
+  >([]);
   const [streak, setStreak] = useState(0);
   const [bestStreak, setBestStreak] = useState(0);
   const [timeLeft, setTimeLeft] = useState(30);
-  const [missedTopics, setMissedTopics] = useState<
-    { subjectId: string; subjectName: string; topicId: string; topicTitle: string }[]
-  >([]);
   const [missedQuestions, setMissedQuestions] = useState<McqQuestion[]>([]);
   const [finished, setFinished] = useState(false);
   const [lastXp, setLastXp] = useState<number | null>(null);
+  const [saveError, setSaveError] = useState("");
   const [bestScore, setBestScore] = useState<{ score: number; total: number } | null>(null);
   const [scoreHistory, setScoreHistory] = useState<{ score: number; total: number; date: string; scope: string }[]>([]);
   const requestController = useRef<AbortController | null>(null);
+  const saveInFlightRef = useRef(false);
+  const answeredRef = useRef(false);
+  const handleAnswerRef = useRef<(optionIndex: number) => void>(() => {});
   const freshSetRef = useRef(false);
+  useBackOverlay(finished && mode === "mcq", () => setFinished(false));
 
   const selectedScope = useMemo(
     () => getCurriculumScopeOptions(trackId).find((option) => option.value === level)?.selection,
@@ -100,18 +126,18 @@ export function GameArena({
       : [],
     [profile, selectedScope, trackId, usesProfileScope]
   );
-  const selectedSubjects = subjectId === "all"
-    ? availableSubjects
-    : availableSubjects.filter((subject) => subject.id === subjectId);
-  const availableTopics = selectedSubjects.flatMap((subject) =>
-    subject.topics.map((topic) => ({ subject, topic }))
+  const selectedSubjects = useMemo(
+    () => subjectId === "all" ? availableSubjects : availableSubjects.filter((subject) => subject.id === subjectId),
+    [availableSubjects, subjectId]
+  );
+  const availableTopics = useMemo(
+    () => selectedSubjects.flatMap((subject) =>
+      subject.topics.map((topic) => ({ subject, topic }))
+    ),
+    [selectedSubjects]
   );
 
   useEffect(() => {
-    if (!getCurriculumScopeOptions(trackId).some((option) => option.value === level)) {
-      const next = getCurriculumScopeOptions(trackId)[0];
-      setLevel(next?.value || "");
-    }
     setSubjectId("all");
     setTopicId("all");
   }, [trackId]);
@@ -144,29 +170,95 @@ export function GameArena({
     }
   }, [profile.userId]);
 
-  async function loadArenaData(nextSeed = roundSeed, signal?: AbortSignal) {
+  const loadArenaData = useCallback(async (nextSeed = roundSeed, signal?: AbortSignal) => {
     setLoadingQuestions(true);
     setQuestionError("");
     try {
+      const progressSubject = selectedSubjects.length === availableSubjects.length ? "all" : subjectId;
+      const fallbackProgressKey = `${trackId}:${level}:${progressSubject}`;
+      const fallbackStorageKey = `vidyasetu:game-level-progress:${profile.userId}:${fallbackProgressKey}`;
+      setProgressTrackKey(fallbackProgressKey);
+      try {
+        const saved = JSON.parse(localStorage.getItem(fallbackStorageKey) || "[]") as unknown;
+        if (Array.isArray(saved)) {
+          setLevelProgress(Array.from({ length: 10 }, (_, index) => {
+            const gameLevel = index + 1;
+            const item = saved.find((entry) =>
+              entry && typeof entry === "object" &&
+              (entry as GameLevelProgress).game_level === gameLevel
+            ) as GameLevelProgress | undefined;
+            return item || {
+              game_level: gameLevel,
+              best_stars: 0,
+              best_score: 0,
+              unlocked: gameLevel === 1,
+              attempts: 0,
+            };
+          }));
+        }
+      } catch {
+        // The server remains the source of truth when browser storage is unavailable.
+      }
       const params = new URLSearchParams({
         mode: syllabusMode,
         count: String(sessionLength),
         seed: String(nextSeed),
+        trackId,
+        curriculumLevel: level,
+        progressSubjectId: selectedSubjects.length === availableSubjects.length ? "all" : subjectId,
       });
       if (scopeFilter === "topic" && activeTopicId) params.set("topicId", activeTopicId);
       if ((scopeFilter === "topic" || scopeFilter === "subject") && activeSubject?.id) {
         params.set("subjectId", activeSubject.id);
       }
 
-      const res = await fetch(`/api/games?${params.toString()}`, { signal });
+      const res = await fetch(`/api/games?${params.toString()}`, { signal, credentials: "include" });
       if (res.ok) {
         const data = (await res.json()) as {
           codingChallenges: CodingChallenge[];
           leaderboard: LeaderboardEntry[];
+          progressTrackKey?: string;
+          levelProgress?: GameLevelProgress[];
         };
         if (signal?.aborted) return;
         setCodingList(data.codingChallenges || []);
         setLeaderboard(data.leaderboard || []);
+        const key = data.progressTrackKey || `${trackId}:${level}:all`;
+        setProgressTrackKey(key);
+        const storageKey = `vidyasetu:game-level-progress:${profile.userId}:${key}`;
+        let localProgress: GameLevelProgress[] = [];
+        try {
+          const saved = JSON.parse(localStorage.getItem(storageKey) || "[]") as unknown;
+          if (Array.isArray(saved)) {
+            localProgress = saved.filter((item): item is GameLevelProgress =>
+              Boolean(item) &&
+              typeof item === "object" &&
+              Number.isInteger((item as GameLevelProgress).game_level) &&
+              (item as GameLevelProgress).game_level >= 1 &&
+              (item as GameLevelProgress).game_level <= 10
+            );
+          }
+        } catch {
+          localProgress = [];
+        }
+        const merged = Array.from({ length: 10 }, (_, index) => {
+          const gameLevel = index + 1;
+          const serverItem = data.levelProgress?.find((item) => item.game_level === gameLevel);
+          const localItem = localProgress.find((item) => item.game_level === gameLevel);
+          return {
+            game_level: gameLevel,
+            best_stars: Math.max(serverItem?.best_stars || 0, localItem?.best_stars || 0),
+            best_score: Math.max(serverItem?.best_score || 0, localItem?.best_score || 0),
+            unlocked: gameLevel === 1 || Boolean(serverItem?.unlocked || localItem?.unlocked),
+            attempts: Math.max(serverItem?.attempts || 0, localItem?.attempts || 0),
+          };
+        });
+        setLevelProgress(merged);
+        try {
+          localStorage.setItem(storageKey, JSON.stringify(merged));
+        } catch {
+          setSaveError("Level progress loaded, but this browser could not save its offline copy.");
+        }
       }
 
       if (mode === "mcq") {
@@ -178,10 +270,9 @@ export function GameArena({
         } catch {
           recentHashes = [];
         }
-        const selectedSubjectId = selectedSubjects.length === availableSubjects.length ? "all" : subjectId;
-        const selectedTopicId = topicId;
         const questionResponse = await fetch("/api/games/questions", {
           method: "POST",
+          credentials: "include",
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({
             trackId,
@@ -193,6 +284,7 @@ export function GameArena({
             language,
             fresh: freshSetRef.current,
             recentHashes,
+            gameLevel,
           }),
           signal,
         });
@@ -214,12 +306,25 @@ export function GameArena({
         try {
           localStorage.setItem(seenKey, JSON.stringify(updatedHashes));
         } catch {
-          setQuestionError("Questions loaded, but this browser could not save recent-question history.");
+          setSaveError("Questions loaded, but this browser could not save recent-question history.");
         }
       } else {
         setMcqs([]);
       }
-      if (!signal?.aborted) resetRound();
+      if (!signal?.aborted) {
+        setIndex(0);
+        setSelectedOption(null);
+        answeredRef.current = false;
+        setScore(0);
+        setScorePoints(0);
+        setAnswerReview([]);
+        setStreak(0);
+        setBestStreak(0);
+        setTimeLeft(30);
+        setMissedQuestions([]);
+        setFinished(false);
+        setLastXp(null);
+      }
     } catch (error) {
       if (!signal?.aborted) {
         setQuestionError(error instanceof Error ? error.message : "Could not load questions. Please retry.");
@@ -227,7 +332,25 @@ export function GameArena({
     } finally {
       if (!signal?.aborted) setLoadingQuestions(false);
     }
-  }
+  }, [
+    activeSubject,
+    activeTopicId,
+    availableSubjects,
+    difficulty,
+    gameLevel,
+    language,
+    level,
+    mode,
+    profile.userId,
+    roundSeed,
+    scopeFilter,
+    selectedSubjects,
+    sessionLength,
+    subjectId,
+    syllabusMode,
+    topicId,
+    trackId,
+  ]);
 
   useEffect(() => {
     requestController.current?.abort();
@@ -235,7 +358,7 @@ export function GameArena({
     requestController.current = controller;
     void loadArenaData(roundSeed, controller.signal);
     return () => controller.abort();
-  }, [trackId, level, subjectId, topicId, difficulty, language, scopeFilter, sessionLength, syllabusMode, activeSubject?.id, activeTopicId, roundSeed, mode]);
+  }, [loadArenaData, roundSeed]);
 
   const activeItems = mode === "mcq" ? mcqs : codingList;
   const currentItem = activeItems[index];
@@ -250,83 +373,124 @@ export function GameArena({
 
   useEffect(() => {
     if (timerEnabled && !finished && selectedOption === null && timeLeft === 0 && currentItem) {
-      handleAnswer(-1);
+      handleAnswerRef.current(-1);
     }
   }, [timerEnabled, finished, selectedOption, timeLeft, currentItem]);
 
   function resetRound() {
     setIndex(0);
     setSelectedOption(null);
+    answeredRef.current = false;
     setScore(0);
+    setScorePoints(0);
+    setAnswerReview([]);
     setStreak(0);
     setBestStreak(0);
     setTimeLeft(30);
-    setMissedTopics([]);
     setMissedQuestions([]);
     setFinished(false);
     setLastXp(null);
+    setSaveError("");
   }
 
   function handleAnswer(optIndex: number) {
-    if (selectedOption !== null || !currentItem) return;
+    if (answeredRef.current || selectedOption !== null || !currentItem) return;
+    answeredRef.current = true;
     setSelectedOption(optIndex);
 
     const isCorrect = optIndex === currentItem.correctIndex;
+    const question = mode === "mcq" ? currentItem as McqQuestion : null;
+    let earnedPoints = 0;
     if (isCorrect) {
       const nextStreak = streak + 1;
       setScore((s) => s + 1);
       setStreak(nextStreak);
       setBestStreak((b) => Math.max(b, nextStreak));
+      const difficultyBase = question?.difficulty === "Hard" ? 30 : question?.difficulty === "Medium" ? 20 : 10;
+      const speedBonus = timerEnabled ? Math.max(0, Math.floor(timeLeft / 5)) : 0;
+      earnedPoints = difficultyBase + speedBonus + Math.min(nextStreak, 5) * 2;
+      setScorePoints((points) => points + earnedPoints);
     } else {
       setStreak(0);
       if (mode === "mcq") {
         setMissedQuestions((previous) => [...previous, currentItem as McqQuestion]);
       }
-      setMissedTopics((prev) => [
-        ...prev,
-        {
-          subjectId: currentItem.subjectId,
-          subjectName: availableSubjects.find((subject) => subject.id === currentItem.subjectId)?.name || activeSubject?.name || currentItem.subjectId,
-          topicId: currentItem.topicId,
-          topicTitle: currentItem.topicTitle,
-        },
+    }
+    if (question) {
+      setAnswerReview((previous) => [
+        ...previous,
+        { question, selectedIndex: optIndex, correct: isCorrect, points: earnedPoints },
       ]);
     }
   }
+  handleAnswerRef.current = handleAnswer;
 
   async function handleNextOrFinish() {
+    if (saveInFlightRef.current) return;
     if (index + 1 < activeItems.length) {
       setIndex((i) => i + 1);
       setSelectedOption(null);
+      answeredRef.current = false;
       setTimeLeft(30);
       return;
     }
 
-    setFinished(true);
     const total = Math.max(1, activeItems.length);
-    const res = await fetch("/api/games", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        mode,
-        subjectId: currentItem?.subjectId || activeSubject?.id || "general",
-        subjectName: currentItem?.subjectId
-          ? availableSubjects.find((subject) => subject.id === currentItem.subjectId)?.name || "Selected Subject"
-          : activeSubject?.name || "Selected Subject",
-        topicId: currentItem?.topicId || activeTopicId || "general",
-        topicTitle: currentItem?.topicTitle || "Practice Drill",
-        score,
-        total,
-        streakBest: bestStreak,
-        syllabusMode: trackId.startsWith("exam-") ? "competitive" : "academic",
-        curriculumTrackId: trackId,
-        curriculumLevel: level,
-        missedTopics,
-      }),
-    });
-    if (res.ok) {
-      const data = (await res.json()) as { xpEarned?: number };
-      setLastXp(data.xpEarned ?? 0);
+    const wrongCount = answerReview.filter((item) => item.selectedIndex >= 0 && !item.correct).length;
+    const skippedCount = answerReview.filter((item) => item.selectedIndex < 0).length;
+    saveInFlightRef.current = true;
+    setSaveError("");
+    try {
+      const res = await fetch("/api/games", {
+        method: "POST",
+        credentials: "include",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          mode,
+          subjectId: currentItem?.subjectId || activeSubject?.id || "general",
+          subjectName: currentItem?.subjectId
+            ? availableSubjects.find((subject) => subject.id === currentItem.subjectId)?.name || "Selected Subject"
+            : activeSubject?.name || "Selected Subject",
+          topicId: currentItem?.topicId || activeTopicId || "general",
+          topicTitle: currentItem?.topicTitle || "Practice Drill",
+          score,
+          total,
+          scorePoints,
+          correctCount: score,
+          wrongCount,
+          skippedCount,
+          gameLevel: mode === "mcq" ? gameLevel : undefined,
+          levelSubjectId: selectedSubjects.length === availableSubjects.length ? "all" : subjectId,
+          streakBest: bestStreak,
+          syllabusMode: trackId.startsWith("exam-") ? "competitive" : "academic",
+          curriculumTrackId: trackId,
+          curriculumLevel: level,
+        }),
+      });
+      const result = await res.json() as { error?: string; xpEarned?: number; stars?: number };
+      if (!res.ok) throw new Error(result.error || "Failed to save your game result.");
+      setFinished(true);
+      setLastXp(result.xpEarned ?? 0);
+      if (mode === "mcq") {
+        const nextProgress = levelProgress.map((item) => ({
+          ...item,
+          ...(item.game_level === gameLevel
+            ? {
+                best_stars: Math.max(item.best_stars, result.stars ?? 0),
+                best_score: Math.max(item.best_score, scorePoints),
+                attempts: item.attempts + 1,
+              }
+            : {}),
+          ...(item.game_level === gameLevel + 1 ? { unlocked: true } : {}),
+        }));
+        setLevelProgress(nextProgress);
+        const storageKey = `vidyasetu:game-level-progress:${profile.userId}:${progressTrackKey}`;
+        try {
+          localStorage.setItem(storageKey, JSON.stringify(nextProgress));
+        } catch {
+          setQuestionError("Your score was saved to your account, but its offline copy could not be updated.");
+        }
+      }
       const historyKey = `vidyasetu:game-history:${profile.userId}`;
       const historyEntry = {
         score,
@@ -346,21 +510,33 @@ export function GameArena({
           ? { score, total }
           : current
       );
-      await onScoreRecorded();
-      // Refresh leaderboard
-      const refreshed = await fetch("/api/games");
-      if (refreshed.ok) {
-        const d = (await refreshed.json()) as { leaderboard: LeaderboardEntry[] };
-        setLeaderboard(d.leaderboard || []);
+      try {
+        await onScoreRecorded();
+        const refreshed = await fetch("/api/games", { credentials: "include" });
+        if (refreshed.ok) {
+          const d = (await refreshed.json()) as { leaderboard: LeaderboardEntry[] };
+          setLeaderboard(d.leaderboard || []);
+        }
+      } catch {
+        setSaveError("Your score was saved, but the leaderboard could not be refreshed.");
       }
+    } catch (error) {
+      setSaveError(error instanceof Error ? error.message : "Could not save the game result. Please retry.");
+    } finally {
+      saveInFlightRef.current = false;
     }
   }
 
   const accuracy = activeItems.length > 0 ? Math.round((score / activeItems.length) * 100) : 0;
+  const stars = accuracy >= 90 ? 5 : accuracy >= 75 ? 4 : accuracy >= 55 ? 3 : accuracy >= 35 ? 2 : accuracy > 0 ? 1 : 0;
 
   const activeTrack = getCurriculumTrackOptions().find((track) => track.value === trackId);
   const activeLevel = getCurriculumScopeOptions(trackId).find((option) => option.value === level);
   const activeScopeLabel = [activeTrack?.label, activeLevel?.label].filter(Boolean).join(" • ");
+  const questionCountOptions: readonly (10 | 15 | 20 | 25)[] =
+    mode === "mcq" ? [10, 15] : [10, 15, 20, 25];
+  const displayWrongCount = answerReview.filter((item) => item.selectedIndex >= 0 && !item.correct).length;
+  const displaySkippedCount = answerReview.filter((item) => item.selectedIndex < 0).length;
 
   return (
     <div className="grid gap-6 lg:grid-cols-12">
@@ -380,7 +556,7 @@ export function GameArena({
 
             <div className="flex items-center gap-1.5 text-xs">
               <span className="font-semibold text-slate-500">Questions:</span>
-              {([10, 15, 20, 25] as const).map((len) => (
+              {questionCountOptions.map((len) => (
                 <button
                   key={len}
                   type="button"
@@ -396,6 +572,48 @@ export function GameArena({
               ))}
             </div>
           </div>
+
+          {mode === "mcq" && (
+            <section className="mb-4 rounded-xl border border-indigo-100 bg-indigo-50/40 p-3" aria-label="Level progression">
+              <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
+                <div>
+                  <h3 className="text-sm font-extrabold text-slate-900">Level {gameLevel} of 10</h3>
+                  <p className="text-xs text-slate-600">
+                    {gameLevel <= 3 ? "Foundations • Easy" : gameLevel <= 6 ? "Intermediate • Medium" : gameLevel <= 9 ? "Exam-Level • Hard" : "Boss • Master Challenge"}
+                    {" • "}10–15 questions • {difficulty} scoring
+                  </p>
+                </div>
+                <span className="text-xs font-bold text-indigo-700">
+                  Best: {levelProgress.find((item) => item.game_level === gameLevel)?.best_stars || 0}/5 ★
+                </span>
+              </div>
+              <div className="grid grid-cols-5 gap-2 sm:grid-cols-10">
+                {levelProgress.map((item) => (
+                  <button
+                    key={item.game_level}
+                    type="button"
+                    disabled={!item.unlocked}
+                    onClick={() => {
+                      if (item.unlocked) {
+                        setGameLevel(item.game_level);
+                        resetRound();
+                      }
+                    }}
+                    aria-label={`Level ${item.game_level}${item.unlocked ? "" : " locked"}, best ${item.best_stars} of 5 stars`}
+                    className={`min-h-11 rounded-lg border text-xs font-extrabold ${
+                      item.game_level === gameLevel
+                        ? "border-indigo-600 bg-indigo-600 text-white"
+                        : item.unlocked
+                          ? "border-indigo-200 bg-white text-indigo-700 hover:bg-indigo-100"
+                          : "cursor-not-allowed border-slate-200 bg-slate-100 text-slate-400"
+                    }`}
+                  >
+                    {item.unlocked ? item.game_level : <LockKeyhole className="mx-auto h-3.5 w-3.5" />}
+                  </button>
+                ))}
+              </div>
+            </section>
+          )}
 
           {mode === "mcq" && (
             <div className="mb-4 grid gap-3 rounded-xl border border-indigo-100 bg-indigo-50/40 p-3 sm:grid-cols-2 lg:grid-cols-3">
@@ -442,12 +660,12 @@ export function GameArena({
                   {availableTopics.map(({ topic }) => <option key={topic.id} value={topic.id}>{topic.title}</option>)}
                 </select>
               </label>
-              <label className="text-xs font-semibold text-slate-700">
-                Difficulty
-                <select value={difficulty} onChange={(event) => setDifficulty(event.target.value as typeof difficulty)} className="mt-1 min-h-11 w-full rounded-lg border border-slate-300 bg-white px-3 text-sm">
-                  {["Easy", "Medium", "Hard", "Mixed"].map((value) => <option key={value} value={value}>{value}</option>)}
-                </select>
-              </label>
+              <div className="text-xs font-semibold text-slate-700">
+                Level difficulty
+                <div className="mt-1 flex min-h-11 items-center rounded-lg border border-slate-300 bg-white px-3 text-sm font-bold text-indigo-700">
+                  {difficulty} · Level {gameLevel}
+                </div>
+              </div>
               <label className="text-xs font-semibold text-slate-700">
                 Language
                 <select value={language} onChange={(event) => setLanguage(event.target.value as LanguageCode)} className="mt-1 min-h-11 w-full rounded-lg border border-slate-300 bg-white px-3 text-sm">
@@ -550,13 +768,31 @@ export function GameArena({
               <h3 className="mt-2 text-xl font-extrabold text-slate-900">
                 Round Complete! {score}/{activeItems.length} ({accuracy}%)
               </h3>
+              {mode === "mcq" && (
+                <>
+                  <div className="mt-3 flex justify-center gap-1" aria-label={`${stars} out of 5 stars`}>
+                    {Array.from({ length: 5 }, (_, index) => (
+                      <Star
+                        key={index}
+                        className={`h-7 w-7 transition-all duration-500 ${
+                          index < stars
+                            ? "animate-bounce fill-amber-400 text-amber-500"
+                            : "text-slate-300"
+                        }`}
+                        style={{ animationDelay: `${index * 100}ms` }}
+                      />
+                    ))}
+                  </div>
+                  <p className="mt-2 text-sm font-extrabold text-amber-700">Level {gameLevel}: {stars}/5 stars</p>
+                </>
+              )}
               <p className="mt-1 text-xs text-slate-600">
-                Best Streak: <strong>{bestStreak}</strong> • XP Earned:{" "}
+                Score: <strong>{scorePoints} points</strong> • Correct: <strong>{score}</strong> • Wrong:{" "}
+                <strong>{displayWrongCount}</strong> • Skipped: <strong>{displaySkippedCount}</strong> • Accuracy:{" "}
+                <strong>{accuracy}%</strong> • Best Streak: <strong>{bestStreak}</strong> • XP Earned:{" "}
                 <strong className="text-indigo-700">+{lastXp ?? score * 20} XP</strong>
-                {missedTopics.length > 0 && (
-                  <span> • {missedTopics.length} missed topic(s) auto-flagged for revision!</span>
-                )}
               </p>
+              {saveError && <p role="status" className="mt-2 text-xs font-semibold text-amber-800">{saveError}</p>}
 
               <div className="mt-5 flex flex-wrap items-center justify-center gap-3">
                 <WhatsAppShareButton
@@ -588,11 +824,23 @@ export function GameArena({
 
                 <button
                   type="button"
-                  onClick={() => { freshSetRef.current = true; setRoundSeed((s) => s + 1); }}
+                  onClick={() => resetRound()}
                   className="inline-flex min-h-11 items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3.5 py-2 text-xs font-bold text-slate-800 hover:bg-slate-50"
                 >
-                  <RotateCcw className="h-3.5 w-3.5" /> Fresh AI Set
+                  <RotateCcw className="h-3.5 w-3.5" /> Retry Level
                 </button>
+                {mode === "mcq" && gameLevel < 10 && levelProgress.find((item) => item.game_level === gameLevel + 1)?.unlocked && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setGameLevel((current) => Math.min(10, current + 1));
+                      resetRound();
+                    }}
+                    className="min-h-11 rounded-lg bg-indigo-600 px-4 text-xs font-bold text-white hover:bg-indigo-700"
+                  >
+                    Next Level
+                  </button>
+                )}
                 <NoteCardRenderer
                   title="Game Arena Score Card"
                   badge={`${activeScopeLabel} • ${difficulty}`}
@@ -605,12 +853,15 @@ export function GameArena({
                 />
               </div>
               {bestScore && <p className="mt-3 text-xs font-semibold text-indigo-800">Your best score: {bestScore.score}/{bestScore.total}</p>}
-              {missedQuestions.length > 0 && (
-                <section className="mt-5 space-y-3 text-left" aria-label="Review missed questions">
-                  <h4 className="text-sm font-bold text-slate-900">Review Mode · {missedQuestions.length} missed question(s)</h4>
-                  {missedQuestions.map((question) => (
-                    <article key={question.id} className="space-y-2 rounded-xl border border-amber-200 bg-white p-3">
+              {mode === "mcq" && answerReview.length > 0 && (
+                <section className="mt-5 space-y-3 text-left" aria-label="Answer-by-answer review">
+                  <h4 className="text-sm font-bold text-slate-900">Answer-by-answer review</h4>
+                  {answerReview.map(({ question, selectedIndex, correct, points }, index) => (
+                    <article key={`${question.id}-${index}`} className={`space-y-2 rounded-xl border bg-white p-3 ${correct ? "border-emerald-200" : "border-amber-200"}`}>
                       <p className="text-sm font-semibold text-slate-900">{question.question}</p>
+                      <p className="text-xs text-slate-700">
+                        Your answer: {selectedIndex < 0 ? "Skipped" : question.options[selectedIndex]} · {correct ? `+${points} points` : "0 points"}
+                      </p>
                       <p className="text-xs text-emerald-800">Answer: {question.options[question.correctIndex]}</p>
                       <p className="text-xs text-slate-700">{question.explanation}</p>
                       <div className="flex flex-wrap gap-2">
@@ -639,6 +890,7 @@ export function GameArena({
                   <span className="font-semibold text-slate-600">{currentItem.topicTitle}</span>
                 </div>
                 <div className="flex items-center gap-3">
+                  {mode === "mcq" && <span className="font-bold text-indigo-700">{scorePoints} pts</span>}
                   <span className="inline-flex items-center gap-1 font-bold text-amber-600">
                     <Flame className="h-4 w-4" /> Streak: {streak} • ×{Math.min(5, 1 + Math.floor(streak / 3))}
                   </span>
@@ -728,6 +980,7 @@ export function GameArena({
 
               {selectedOption !== null && (
                 <div className="rounded-xl border border-indigo-200 bg-indigo-50/60 p-3.5 text-xs text-slate-800">
+                  {saveError && <p role="alert" className="mb-2 font-semibold text-rose-700">{saveError}</p>}
                   <div className="font-bold text-indigo-900">Instant Explanation:</div>
                   <p className="mt-1">{currentItem.explanation}</p>
                   {mode === "mcq" && (

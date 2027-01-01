@@ -1,5 +1,5 @@
 import { NextResponse } from "next/server";
-import { getAuthenticatedUserId, getOrCreateProfileByUserId } from "@/lib/auth";
+import { ensureUserProfile, getAuthenticatedUserId } from "@/lib/auth";
 import { getDb } from "@/lib/db";
 import { hashAccountPassword } from "@/lib/password";
 import {
@@ -14,7 +14,7 @@ export async function GET() {
   if (!userId) return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
 
   try {
-    const profile = getOrCreateProfileByUserId(userId);
+    const profile = ensureUserProfile({ userId });
     const db = getDb();
     const chatCount = db
       .prepare(
@@ -64,7 +64,7 @@ export async function PUT(req: Request) {
 
   let existing: StudentProfile;
   try {
-    existing = getOrCreateProfileByUserId(userId);
+    existing = ensureUserProfile({ userId });
   } catch (error) {
     console.error("[VidyaSetu] Failed to initialize profile for update:", error);
     return NextResponse.json({ error: "Your profile could not be loaded. Please retry." }, { status: 500 });
@@ -277,7 +277,7 @@ export async function PUT(req: Request) {
     }
 
     return NextResponse.json(
-      { ok: true, profile: getOrCreateProfileByUserId(userId) },
+      { ok: true, profile: ensureUserProfile({ userId }) },
       { headers: { "Cache-Control": "private, no-store" } }
     );
   } catch (error) {

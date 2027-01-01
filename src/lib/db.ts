@@ -165,7 +165,25 @@ function initializeSchema(db: DatabaseSync) {
       xp_earned INTEGER NOT NULL,
       accuracy INTEGER NOT NULL,
       streak_best INTEGER NOT NULL DEFAULT 0,
+      score_points INTEGER NOT NULL DEFAULT 0,
+      correct_count INTEGER NOT NULL DEFAULT 0,
+      wrong_count INTEGER NOT NULL DEFAULT 0,
+      skipped_count INTEGER NOT NULL DEFAULT 0,
+      stars INTEGER NOT NULL DEFAULT 0,
+      game_level INTEGER,
       created_at TEXT NOT NULL DEFAULT (datetime('now'))
+    );
+
+    CREATE TABLE IF NOT EXISTS game_level_progress (
+      user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+      track_key TEXT NOT NULL,
+      game_level INTEGER NOT NULL CHECK (game_level BETWEEN 1 AND 10),
+      best_stars INTEGER NOT NULL DEFAULT 0 CHECK (best_stars BETWEEN 0 AND 5),
+      best_score INTEGER NOT NULL DEFAULT 0,
+      unlocked INTEGER NOT NULL DEFAULT 0,
+      attempts INTEGER NOT NULL DEFAULT 0,
+      updated_at TEXT NOT NULL DEFAULT (datetime('now')),
+      PRIMARY KEY (user_id, track_key, game_level)
     );
 
     CREATE TABLE IF NOT EXISTS shared_snapshots (
@@ -208,6 +226,7 @@ function initializeSchema(db: DatabaseSync) {
     CREATE INDEX IF NOT EXISTS idx_weak_topics_user ON weak_topics(user_id, status);
     CREATE INDEX IF NOT EXISTS idx_chat_messages_user ON chat_messages(user_id, created_at);
     CREATE INDEX IF NOT EXISTS idx_game_attempts_user ON game_attempts(user_id, created_at);
+    CREATE INDEX IF NOT EXISTS idx_game_level_progress_user_track ON game_level_progress(user_id, track_key);
     CREATE INDEX IF NOT EXISTS idx_sessions_token ON sessions(token_hash);
     CREATE INDEX IF NOT EXISTS idx_custom_syllabi_user_stream ON custom_syllabi(user_id, stream_key);
     CREATE INDEX IF NOT EXISTS idx_custom_notes_user_topic ON custom_topic_notes(user_id, topic_id);
@@ -268,6 +287,19 @@ function initializeSchema(db: DatabaseSync) {
   }
   if (!chatCols.some((c) => c.name === "stream_key")) {
     db.exec("ALTER TABLE chat_messages ADD COLUMN stream_key TEXT NOT NULL DEFAULT 'general';");
+  }
+  const gameAttemptCols = db.prepare("PRAGMA table_info(game_attempts)").all() as { name: string }[];
+  for (const [name, declaration] of [
+    ["score_points", "INTEGER NOT NULL DEFAULT 0"],
+    ["correct_count", "INTEGER NOT NULL DEFAULT 0"],
+    ["wrong_count", "INTEGER NOT NULL DEFAULT 0"],
+    ["skipped_count", "INTEGER NOT NULL DEFAULT 0"],
+    ["stars", "INTEGER NOT NULL DEFAULT 0"],
+    ["game_level", "INTEGER"],
+  ]) {
+    if (!gameAttemptCols.some((column) => column.name === name)) {
+      db.exec(`ALTER TABLE game_attempts ADD COLUMN ${name} ${declaration};`);
+    }
   }
   const planCols = db.prepare("PRAGMA table_info(study_plans)").all() as { name: string }[];
   if (!planCols.some((c) => c.name === "stream_key")) {

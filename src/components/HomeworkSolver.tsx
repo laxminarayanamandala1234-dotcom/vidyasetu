@@ -3,13 +3,14 @@
 import { useEffect, useRef, useState } from "react";
 import dynamic from "next/dynamic";
 import Image from "next/image";
-import { Camera, ImagePlus, Loader2, RotateCcw, Trash2 } from "lucide-react";
+import { Camera, ImagePlus, Loader2, Mic, MicOff, RotateCcw, Trash2 } from "lucide-react";
 import type { LanguageCode, StudentProfile, SyllabusMode } from "@/lib/types";
 import { useSelectedSpeechLanguage } from "@/lib/speech";
 import { NoteCardRenderer, type NoteCardSection } from "@/components/NoteCardRenderer";
 import { VideoExplanationButton } from "@/components/VideoExplanationButton";
 import { describeProfileCurriculum } from "@/data/academic-catalog";
 import { compressImageFile } from "@/lib/compress-image";
+import { useVoiceInput } from "@/lib/useVoiceInput";
 
 const MarkdownMath = dynamic(
   () => import("@/components/MarkdownMath").then((module) => module.MarkdownMath),
@@ -86,6 +87,12 @@ export function HomeworkSolver({
 }) {
   const [language, setLanguage] = useSelectedSpeechLanguage(profile.preferredLanguage, profile.userId);
   const [text, setText] = useState("");
+  const voiceBaseRef = useRef("");
+  const voice = useVoiceInput({
+    language,
+    onInterim: (transcript) => setText([voiceBaseRef.current, transcript].filter(Boolean).join(" ")),
+    onFinal: (transcript) => setText([voiceBaseRef.current, transcript].filter(Boolean).join(" ")),
+  });
   const [selector, setSelector] = useState("All questions");
   const [customSelector, setCustomSelector] = useState("");
   const [images, setImages] = useState<HomeworkImage[]>([]);
@@ -195,7 +202,7 @@ export function HomeworkSolver({
       const controller = new AbortController();
       solveAbortRef.current?.abort();
       solveAbortRef.current = controller;
-      const response = await fetch("/api/homework/solve", { method: "POST", body: form, signal: controller.signal });
+      const response = await fetch("/api/homework/solve", { method: "POST", body: form, signal: controller.signal, credentials: "include" });
       const payload = (await response.json()) as HomeworkResult & { error?: string };
       if (!response.ok) throw new Error(payload.error || `Homework solve failed (HTTP ${response.status}).`);
       if (!payload || typeof payload.readable !== "boolean" || !Array.isArray(payload.questions_detected) || typeof payload.summary_note !== "string") {
@@ -261,6 +268,34 @@ export function HomeworkSolver({
         <label className="block text-xs font-bold text-slate-700">
           Problem text (optional if you upload a photo)
           <textarea value={text} onChange={(event) => setText(event.target.value)} rows={5} placeholder="Type or paste homework problems here…" className="mt-1 block min-h-32 w-full rounded-xl border border-slate-300 px-3 py-3 font-normal leading-relaxed" />
+          <span className="mt-2 flex flex-wrap items-center gap-2">
+            <button
+              type="button"
+              onClick={() => {
+                if (voice.listening) voice.stop();
+                else {
+                  voiceBaseRef.current = text.trim();
+                  voice.start();
+                }
+              }}
+              aria-label={voice.listening ? "Stop voice input" : "Start voice input"}
+              className={`inline-flex min-h-10 items-center gap-2 rounded-lg border px-3 text-xs font-bold ${
+                voice.listening
+                  ? "border-rose-300 bg-rose-50 text-rose-700"
+                  : "border-slate-300 bg-white text-slate-700 hover:bg-slate-50"
+              }`}
+            >
+              {voice.listening ? <MicOff className="h-4 w-4" /> : <Mic className="h-4 w-4" />}
+              {voice.listening ? "Stop recording" : "Speak"}
+            </button>
+            {voice.listening && (
+              <span className="inline-flex items-center gap-2 text-xs font-semibold text-rose-700" role="status">
+                <span className="h-2 w-2 animate-pulse rounded-full bg-rose-600" />
+                Listening{voice.interimText ? `: ${voice.interimText}` : ""}
+              </span>
+            )}
+            {voice.error && <span className="text-xs font-medium text-rose-700" role="status">{voice.error}</span>}
+          </span>
         </label>
 
         <input ref={galleryRef} type="file" accept="image/*" multiple className="hidden" onChange={(event) => { void addImages(Array.from(event.target.files || [])); event.currentTarget.value = ""; }} />

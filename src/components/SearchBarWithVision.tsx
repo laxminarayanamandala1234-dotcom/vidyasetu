@@ -12,6 +12,8 @@ import {
   Download,
   ExternalLink,
   Eye,
+  Mic,
+  MicOff,
   Search,
   Share2,
   Sparkles,
@@ -27,6 +29,7 @@ import { NoteCardRenderer } from "@/components/NoteCardRenderer";
 import { VideoExplanationButton } from "@/components/VideoExplanationButton";
 import { compressImageFile } from "@/lib/compress-image";
 import { useBackOverlay } from "@/lib/useBackOverlay";
+import { useVoiceInput } from "@/lib/useVoiceInput";
 
 const MarkdownMath = dynamic(
   () => import("@/components/MarkdownMath").then((module) => module.MarkdownMath),
@@ -175,6 +178,15 @@ export function SearchBarWithVision({
   const [speechLanguage] = useSelectedSpeechLanguage(profile.preferredLanguage, profile.userId);
   const [searchQuery, setSearchQuery] = useState("");
   const voiceLang = speechLanguage;
+  const voiceBaseRef = useRef("");
+  const voiceListeningRef = useRef(false);
+  const voiceNeedsSubmitRef = useRef(false);
+  const voice = useVoiceInput({
+    language: voiceLang,
+    onInterim: (transcript) => setSearchQuery([voiceBaseRef.current, transcript].filter(Boolean).join(" ")),
+    onFinal: (transcript) => setSearchQuery([voiceBaseRef.current, transcript].filter(Boolean).join(" ")),
+  });
+  voiceListeningRef.current = voice.listening;
   const [narrowToSubject, setNarrowToSubject] = useState(false);
   const [searching, setSearching] = useState(false);
   const [searchError, setSearchError] = useState<string | null>(null);
@@ -294,6 +306,7 @@ export function SearchBarWithVision({
 
   const executeSearch = useCallback(
     async (rawQuery?: string, options?: { skipFallback?: boolean }) => {
+      if (voiceListeningRef.current) return;
       const q = (rawQuery ?? searchQuery).trim();
       if (!q) return;
 
@@ -325,6 +338,7 @@ export function SearchBarWithVision({
           setSolvingMath(true);
           void fetch("/api/search/solve", {
             method: "POST",
+            credentials: "include",
             headers: { "Content-Type": "application/json" },
             body: JSON.stringify({ question: q, language: voiceLang, scope: scopeParams }),
             signal: solveController.signal,
@@ -361,6 +375,7 @@ export function SearchBarWithVision({
 
         const res = await fetch(`/api/search?${params.toString()}`, {
           signal: controller.signal,
+          credentials: "include",
         });
         const data = (await res.json()) as DualSearchResponse & { error?: string };
         if (!res.ok) {
@@ -386,7 +401,7 @@ export function SearchBarWithVision({
   useEffect(() => {
     const trimmed = searchQuery.trim();
     if (debounceRef.current) clearTimeout(debounceRef.current);
-    if (trimmed.length < 3) return;
+    if (trimmed.length < 3 || voiceListeningRef.current || voiceNeedsSubmitRef.current) return;
     debounceRef.current = setTimeout(() => {
       executeSearch(trimmed, { skipFallback: true });
     }, 350);
@@ -495,6 +510,7 @@ export function SearchBarWithVision({
 
       const res = await fetch("/api/search/image", {
         method: "POST",
+        credentials: "include",
         body: form,
         signal: controller.signal,
       });
@@ -559,6 +575,7 @@ export function SearchBarWithVision({
       <form
         onSubmit={(e) => {
           e.preventDefault();
+          voiceNeedsSubmitRef.current = false;
           if (debounceRef.current) clearTimeout(debounceRef.current);
           executeSearch();
         }}
@@ -568,7 +585,10 @@ export function SearchBarWithVision({
           <Search className="pointer-events-none absolute left-3 h-4 w-4 text-slate-400" />
           <input
             value={searchQuery}
-            onChange={(e) => setSearchQuery(e.target.value)}
+            onChange={(e) => {
+              voiceNeedsSubmitRef.current = false;
+              setSearchQuery(e.target.value);
+            }}
             onPaste={(event) => {
               const imageItem = Array.from(event.clipboardData.items).find((item) =>
                 item.type.startsWith("image/")
@@ -580,7 +600,7 @@ export function SearchBarWithVision({
               }
             }}
             placeholder={`Search notes in ${scopeBadge}...`}
-            className="w-full rounded-xl border border-slate-300 py-2.5 pl-9 pr-10 text-sm outline-none focus:border-indigo-500 focus:ring-2 focus:ring-indigo-100"
+            className="w-full rounded-xl border border-slate-300 py-2.5 pl-9 pr-20 text-sm outline-none focus:border-indigo-500 focus:ring-2 focus:ring-indigo-100"
           />
           {searchQuery && (
             <button
@@ -596,11 +616,28 @@ export function SearchBarWithVision({
               <X className="h-4 w-4" />
             </button>
           )}
+          <button
+            type="button"
+            onClick={() => {
+              if (voice.listening) voice.stop();
+              else {
+                voiceBaseRef.current = searchQuery.trim();
+                voiceNeedsSubmitRef.current = true;
+                voice.start();
+              }
+            }}
+            aria-label={voice.listening ? "Stop voice input" : "Search by voice"}
+            className={`absolute right-9 inline-flex h-8 w-8 items-center justify-center rounded-full ${
+              voice.listening ? "animate-pulse bg-rose-50 text-rose-600" : "text-slate-500 hover:bg-slate-100"
+            }`}
+          >
+            {voice.listening ? <MicOff className="h-4 w-4" /> : <Mic className="h-4 w-4" />}
+          </button>
         </div>
 
         <button
           type="submit"
-          disabled={searching || !searchQuery.trim()}
+          disabled={searching || voice.listening || !searchQuery.trim()}
           className="inline-flex h-10 shrink-0 items-center gap-1.5 rounded-xl bg-indigo-600 px-3 text-xs font-bold text-white hover:bg-indigo-700 disabled:opacity-50 sm:px-4"
         >
           <Search className="h-3.5 w-3.5" />
@@ -608,6 +645,22 @@ export function SearchBarWithVision({
         </button>
 
       </form>
+      {(voice.listening || voice.error) && (
+        <div className="mt-2 flex flex-wrap items-center gap-2 text-xs">
+          {voice.listening && (
+            <>
+              <span className="inline-flex items-center gap-2 font-semibold text-rose-700" role="status">
+                <span className="h-2 w-2 animate-pulse rounded-full bg-rose-600" />
+                Listening{voice.interimText ? `: ${voice.interimText}` : ""}
+              </span>
+              <button type="button" onClick={voice.stop} className="min-h-9 rounded-lg bg-rose-600 px-3 font-bold text-white">
+                Stop
+              </button>
+            </>
+          )}
+          {voice.error && <span role="status" className="font-medium text-rose-700">{voice.error}</span>}
+        </div>
+      )}
       <input
         ref={galleryInputRef}
         type="file"

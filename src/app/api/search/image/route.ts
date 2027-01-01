@@ -1,5 +1,5 @@
 import { NextResponse } from "next/server";
-import { getAuthenticatedUserId, getProfileByUserId } from "@/lib/auth";
+import { ensureUserProfile, getAuthenticatedUserId } from "@/lib/auth";
 import { getTopicNoteContent } from "@/data/notes-content";
 import { checkRateLimit, getClientIp } from "@/lib/rate-limit";
 import {
@@ -87,7 +87,7 @@ export async function POST(req: Request) {
     );
   }
 
-  const profile = userId ? getProfileByUserId(userId) : null;
+  const profile = userId ? ensureUserProfile({ userId }) : null;
   const scope = resolveSearchScope((key) => {
     const val = formData.get(key);
     return typeof val === "string" ? val : null;

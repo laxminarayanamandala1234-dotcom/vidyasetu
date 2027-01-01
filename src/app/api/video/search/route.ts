@@ -1,6 +1,6 @@
 import { NextResponse } from "next/server";
 import { getAvailableChatProviders, runStreamingChatWithFallback } from "@/lib/chat-stream";
-import { getAuthenticatedUserId } from "@/lib/auth";
+import { ensureUserProfile, getAuthenticatedUserId } from "@/lib/auth";
 import { questionContentHash } from "@/lib/question-hash";
 import { redisGetJson, redisSetJson } from "@/lib/redis";
 import { checkRateLimit } from "@/lib/rate-limit";
@@ -195,6 +195,7 @@ async function createAiScenes(request: VideoSearchRequest, signal: AbortSignal):
 export async function POST(req: Request) {
   const userId = await getAuthenticatedUserId();
   if (!userId) return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
+  ensureUserProfile({ userId });
   const rate = await checkRateLimit(`video-search:${userId}`, 30, 60_000);
   if (!rate.allowed) {
     return NextResponse.json({ error: `Video search limit reached. Retry in ${rate.retryAfterSeconds}s.` }, { status: 429 });

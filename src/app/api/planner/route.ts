@@ -1,6 +1,6 @@
 import crypto from "node:crypto";
 import { NextResponse } from "next/server";
-import { computeActiveStreamKey, getAuthenticatedUserId, getProfileByUserId } from "@/lib/auth";
+import { computeActiveStreamKey, ensureUserProfile, getAuthenticatedUserId } from "@/lib/auth";
 import { getDb } from "@/lib/db";
 import { getScopedSubjects } from "@/data/syllabus-catalog";
 import type { StudyPlanBlock, SyllabusMode, SyllabusSubject } from "@/lib/types";
@@ -27,8 +27,7 @@ export async function GET(req: Request) {
   const userId = await getAuthenticatedUserId();
   if (!userId) return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
 
-  const profile = getProfileByUserId(userId);
-  if (!profile) return NextResponse.json({ error: "Profile not found" }, { status: 404 });
+  const profile = ensureUserProfile({ userId });
 
   const url = new URL(req.url);
   const mode = (url.searchParams.get("mode") as SyllabusMode) || "academic";
@@ -71,8 +70,7 @@ export async function POST(req: Request) {
       syllabusMode?: SyllabusMode;
     };
 
-    const profile = getProfileByUserId(userId);
-    if (!profile) return NextResponse.json({ error: "Profile not found" }, { status: 404 });
+    const profile = ensureUserProfile({ userId });
     const syllabusMode: SyllabusMode = body.syllabusMode || "academic";
     const streamKey = computeActiveStreamKey(profile, syllabusMode);
 

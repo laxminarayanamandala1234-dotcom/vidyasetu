@@ -1,6 +1,6 @@
 import crypto from "node:crypto";
 import { NextResponse } from "next/server";
-import { getAuthenticatedUserId } from "@/lib/auth";
+import { ensureUserProfile, getAuthenticatedUserId } from "@/lib/auth";
 import {
   getLanguageMeta,
   SERVER_LANGUAGE_ALLOWLIST,
@@ -739,6 +739,7 @@ export async function POST(req: Request) {
 
   const skipCache = body.skipCache === true;
   const userId = await getAuthenticatedUserId().catch(() => null);
+  if (userId) ensureUserProfile({ userId });
   const rateKey = userId || getClientIp(req);
   const rate = await checkRunRateLimit(rateKey);
   if (!rate.allowed) {

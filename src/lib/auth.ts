@@ -208,6 +208,62 @@ export function getOrCreateProfileByUserId(userId: string): StudentProfile {
   return profile;
 }
 
+export interface VerifiedSessionUser {
+  userId: string;
+  email?: string | null;
+  phone?: string | null;
+  fullName?: string | null;
+}
+
+export function ensureUserProfile(sessionUser: VerifiedSessionUser): StudentProfile {
+  const userId = sessionUser.userId.trim();
+  if (!userId) throw new Error("A verified user ID is required to resolve a profile.");
+
+  try {
+    return getOrCreateProfileByUserId(userId);
+  } catch (error) {
+    const code =
+      error && typeof error === "object" && "code" in error && typeof error.code === "string"
+        ? error.code
+        : "PROFILE_STORE_UNAVAILABLE";
+    console.warn("[VidyaSetu] Profile store unavailable; using verified session claims.", code);
+  }
+
+  const email = sessionUser.email?.trim() || "";
+  const fullName = sessionUser.fullName?.trim() || (email ? deriveNameFromEmail(email) : "Student");
+  return {
+    userId,
+    fullName,
+    email,
+    mobile: sessionUser.phone?.trim() || "",
+    dateOfBirth: "",
+    gender: "",
+    guardianName: "",
+    guardianContact: "",
+    username: "",
+    rollNumber: "",
+    institutionName: "",
+    courseBranch: "",
+    bio: "",
+    stream: "engineering",
+    schoolBoard: "TS",
+    schoolClass: "10",
+    interBoard: "TGBIE",
+    interYear: "1",
+    interGroup: "MPC",
+    engRegulation: "JNTUH-R25",
+    engYear: "1",
+    engSemester: "1",
+    engBranch: "CSE",
+    competitiveTrack: "none",
+    preferredLanguage: "en",
+    dailyStudyHours: 4,
+    onboardingCompleted: false,
+    xp: 0,
+    streakDays: 1,
+  };
+}
+
 export function computeStreamKey(profile: Pick<
   StudentProfile,
   "stream" | "schoolBoard" | "schoolClass" | "interBoard" | "interYear" | "interGroup" | "engRegulation" | "engYear" | "engSemester" | "competitiveTrack"

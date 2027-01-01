@@ -1,5 +1,5 @@
 import { NextResponse } from "next/server";
-import { getAuthenticatedUserId, getProfileByUserId } from "@/lib/auth";
+import { ensureUserProfile, getAuthenticatedUserId } from "@/lib/auth";
 import {
   buildTutorSystemInstruction,
   getAvailableChatProviders,
@@ -313,7 +313,7 @@ export async function POST(req: Request) {
     return NextResponse.json({ error: "Combined homework photos must be no larger than 2 MB." }, { status: 413 });
   }
 
-  const profile = getProfileByUserId(userId);
+  const profile = ensureUserProfile({ userId });
   const scope = resolveSearchScope(
     (key) => {
       const value = formData?.get(key);

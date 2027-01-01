@@ -1,5 +1,5 @@
 import { NextResponse } from "next/server";
-import { getAuthenticatedUserId, getProfileByUserId } from "@/lib/auth";
+import { ensureUserProfile, getAuthenticatedUserId } from "@/lib/auth";
 import {
   buildTutorSystemInstruction,
   getAvailableChatProviders,
@@ -48,7 +48,7 @@ export async function POST(req: Request) {
     return NextResponse.json({ error: "AI Tutor is not configured." }, { status: 503 });
   }
 
-  const profile = userId ? getProfileByUserId(userId) : null;
+  const profile = userId ? ensureUserProfile({ userId }) : null;
   const suppliedScope =
     body.scope && typeof body.scope === "object" && !Array.isArray(body.scope)
       ? (body.scope as Record<string, unknown>)

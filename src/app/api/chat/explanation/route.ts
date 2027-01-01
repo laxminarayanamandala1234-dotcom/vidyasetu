@@ -1,5 +1,5 @@
 import { NextResponse } from "next/server";
-import { getAuthenticatedUserId } from "@/lib/auth";
+import { ensureUserProfile, getAuthenticatedUserId } from "@/lib/auth";
 import { getAvailableChatProviders, runStreamingChatWithFallback } from "@/lib/chat-stream";
 import { checkRateLimit } from "@/lib/rate-limit";
 import { safeParseJsonObject } from "@/lib/vision";
@@ -35,6 +35,7 @@ interface ExplanationPayload {
 export async function POST(req: Request) {
   const userId = await getAuthenticatedUserId();
   if (!userId) return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
+  ensureUserProfile({ userId });
 
   const rate = await checkRateLimit(`chat-explanation:${userId}`, 40, 60 * 1000);
   if (!rate.allowed) {

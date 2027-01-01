@@ -1,5 +1,5 @@
 import { NextResponse } from "next/server";
-import { getAuthenticatedUserId, getOrCreateProfileByUserId } from "@/lib/auth";
+import { ensureUserProfile, getAuthenticatedUserId } from "@/lib/auth";
 
 export async function GET() {
   const userId = await getAuthenticatedUserId();
@@ -8,7 +8,7 @@ export async function GET() {
   }
 
   try {
-    const profile = getOrCreateProfileByUserId(userId);
+    const profile = ensureUserProfile({ userId });
     return NextResponse.json(
       { authenticated: true, profile },
       { headers: { "Cache-Control": "private, no-store" } }

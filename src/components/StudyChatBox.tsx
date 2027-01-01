@@ -13,6 +13,7 @@ import {
   ChevronLeft,
   ChevronRight,
   Copy,
+  Download,
   FileText,
   Globe,
   ImagePlus,
@@ -30,10 +31,12 @@ import {
   Square,
   Trash2,
   X,
+  Share2,
+  WandSparkles,
 } from "lucide-react";
 import type { ChatMessageItem, LanguageCode, SyllabusMode } from "@/lib/types";
 import type { ChatLanguageStyle } from "@/lib/chat-stream";
-import { useVoiceRecognition } from "@/lib/useVoiceRecognition";
+import { useVoiceInput } from "@/lib/useVoiceInput";
 import { buildWhatsAppUrl } from "@/lib/whatsapp";
 import { SpeechControls } from "@/components/SpeechControls";
 import { stopSpeech, useSelectedSpeechLanguage } from "@/lib/speech";
@@ -41,6 +44,7 @@ import { NoteCardRenderer } from "@/components/NoteCardRenderer";
 import { VideoExplanationButton } from "@/components/VideoExplanationButton";
 import { compressImageFile } from "@/lib/compress-image";
 import { useBackOverlay } from "@/lib/useBackOverlay";
+import { detectImageIntent } from "@/lib/image-intent";
 
 const MarkdownMath = dynamic(
   () => import("@/components/MarkdownMath").then((module) => module.MarkdownMath),
@@ -89,6 +93,8 @@ interface LocalChatMsg extends ChatMessageItem {
   retryQuery?: string;
   explanation?: ChatExplanation;
   attachmentCount?: number;
+  generatedImagePrompt?: string;
+  generatedImageThumbnail?: string;
 }
 
 interface ChatExplanation {
@@ -345,6 +351,158 @@ interface ChatMessageRowProps {
   onSendMessage: (message: string) => void;
   language: LanguageCode;
   scopeLabel: string;
+  generatedImageUrl?: string;
+  generatingImage: boolean;
+  onRegenerateImage: (prompt: string) => void;
+}
+
+function safeGeneratedImageSource(source: string | undefined): string {
+  return source && /^data:image\/(?:png|jpeg|webp);base64,[A-Za-z0-9+/]+={0,2}$/.test(source)
+    ? source
+    : "";
+}
+
+function createImageThumbnail(source: string): Promise<string> {
+  return new Promise((resolve) => {
+    const image = new window.Image();
+    image.onload = () => {
+      try {
+        const canvas = document.createElement("canvas");
+        const ratio = Math.min(1, 180 / Math.max(image.naturalWidth, image.naturalHeight));
+        canvas.width = Math.max(1, Math.round(image.naturalWidth * ratio));
+        canvas.height = Math.max(1, Math.round(image.naturalHeight * ratio));
+        const context = canvas.getContext("2d");
+        if (!context) {
+          resolve("");
+          return;
+        }
+        context.drawImage(image, 0, 0, canvas.width, canvas.height);
+        const thumbnail = canvas.toDataURL("image/jpeg", 0.55);
+        resolve(thumbnail.length <= 40_000 ? thumbnail : "");
+      } catch {
+        resolve("");
+      }
+    };
+    image.onerror = () => resolve("");
+    image.src = source;
+  });
+}
+
+async function convertImageToPng(source: string): Promise<Blob> {
+  const image = await new Promise<HTMLImageElement>((resolve, reject) => {
+    const element = new window.Image();
+    element.onload = () => resolve(element);
+    element.onerror = () => reject(new Error("Could not prepare the image for download."));
+    element.src = source;
+  });
+  const canvas = document.createElement("canvas");
+  canvas.width = image.naturalWidth;
+  canvas.height = image.naturalHeight;
+  const context = canvas.getContext("2d");
+  if (!context) throw new Error("Image download is unavailable in this browser.");
+  context.drawImage(image, 0, 0);
+  return new Promise((resolve, reject) => {
+    canvas.toBlob((blob) => blob ? resolve(blob) : reject(new Error("Could not prepare the PNG download.")), "image/png");
+  });
+}
+
+function GeneratedImageCard({
+  imageUrl,
+  thumbnail,
+  prompt,
+  loading,
+  error,
+  onRegenerate,
+}: {
+  imageUrl?: string;
+  thumbnail?: string;
+  prompt: string;
+  loading: boolean;
+  error?: string;
+  onRegenerate: () => void;
+}) {
+  const [previewOpen, setPreviewOpen] = useState(false);
+  const [busyAction, setBusyAction] = useState<"download" | "share" | null>(null);
+  const [actionError, setActionError] = useState("");
+  const source = safeGeneratedImageSource(imageUrl) || safeGeneratedImageSource(thumbnail);
+  const fullImageAvailable = Boolean(safeGeneratedImageSource(imageUrl));
+  const closePreview = useCallback(() => setPreviewOpen(false), []);
+  useBackOverlay(previewOpen, closePreview);
+
+  async function downloadPng() {
+    if (!fullImageAvailable || !imageUrl) return;
+    setBusyAction("download");
+    setActionError("");
+    try {
+      const blob = await convertImageToPng(imageUrl);
+      const url = URL.createObjectURL(blob);
+      const link = document.createElement("a");
+      link.href = url;
+      link.download = "vidyasetu-generated-image.png";
+      link.click();
+      window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+    } catch (error) {
+      setActionError(error instanceof Error ? error.message : "Could not download this image.");
+    } finally {
+      setBusyAction(null);
+    }
+  }
+
+  async function shareImage() {
+    if (!fullImageAvailable || !imageUrl) return;
+    setBusyAction("share");
+    setActionError("");
+    try {
+      if (!navigator.share) throw new Error("Image sharing is not supported in this browser.");
+      const blob = await convertImageToPng(imageUrl);
+      const file = new File([blob], "vidyasetu-generated-image.png", { type: "image/png" });
+      if (navigator.canShare && !navigator.canShare({ files: [file] })) {
+        throw new Error("This browser cannot share image files. Download the PNG instead.");
+      }
+      await navigator.share({ title: "VidyaSetu generated image", text: prompt, files: [file] });
+    } catch (error) {
+      if (error instanceof DOMException && error.name === "AbortError") return;
+      setActionError(error instanceof Error ? error.message : "Could not share this image.");
+    } finally {
+      setBusyAction(null);
+    }
+  }
+
+  return (
+    <div className="mt-3 w-full max-w-xl space-y-2">
+      {loading ? (
+        <div role="status" className="aspect-square w-full animate-pulse rounded-xl bg-gradient-to-br from-slate-100 via-indigo-100 to-slate-100 p-4 text-xs font-semibold text-indigo-800">
+          <span className="flex h-full items-end rounded-lg bg-white/50 p-3">Generating your image…</span>
+        </div>
+      ) : source ? (
+        <>
+          <button type="button" onClick={() => setPreviewOpen(true)} aria-label="Open generated image preview" className="block w-full overflow-hidden rounded-xl border border-slate-200 bg-slate-100">
+            <Image unoptimized src={source} alt={`Generated image: ${prompt}`} width={1024} height={1024} className="max-h-[min(65dvh,32rem)] w-full object-contain" />
+          </button>
+          {!fullImageAvailable && <p className="text-[11px] text-slate-500">Only a small preview is saved in chat history. Regenerate to download or share the full image.</p>}
+          <div className="flex flex-wrap gap-2">
+            <button type="button" onClick={() => void downloadPng()} disabled={!fullImageAvailable || busyAction !== null} className="inline-flex min-h-10 items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3 text-[11px] font-semibold text-slate-700 disabled:opacity-50"><Download className="h-3.5 w-3.5" /> Download PNG</button>
+            <button type="button" onClick={onRegenerate} disabled={loading} className="inline-flex min-h-10 items-center gap-1.5 rounded-lg border border-indigo-200 bg-white px-3 text-[11px] font-semibold text-indigo-700"><RotateCcw className="h-3.5 w-3.5" /> Regenerate</button>
+            <button type="button" onClick={() => void shareImage()} disabled={!fullImageAvailable || busyAction !== null} className="inline-flex min-h-10 items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3 text-[11px] font-semibold text-slate-700 disabled:opacity-50"><Share2 className="h-3.5 w-3.5" /> Share</button>
+          </div>
+          {actionError && <p role="alert" className="text-xs text-rose-700">{actionError}</p>}
+        </>
+      ) : (
+        <div className="space-y-2 rounded-xl border border-amber-200 bg-amber-50 p-3 text-xs text-amber-900">
+          <p>{error || "The generated image is not available in this chat history."}</p>
+          <button type="button" onClick={onRegenerate} className="inline-flex min-h-10 items-center gap-1.5 rounded-lg bg-amber-700 px-3 font-bold text-white"><RotateCcw className="h-3.5 w-3.5" /> Regenerate</button>
+        </div>
+      )}
+      {previewOpen && source && (
+        <div className="fixed inset-0 z-[95] flex items-center justify-center bg-slate-950/90 p-3 sm:p-6" role="dialog" aria-modal="true" aria-label="Generated image preview">
+          <div className="relative flex max-h-[95dvh] max-w-6xl flex-col items-center">
+            <button type="button" onClick={closePreview} aria-label="Close image preview" className="absolute -right-1 -top-1 z-10 flex h-11 w-11 items-center justify-center rounded-full bg-white text-slate-800 shadow sm:right-2 sm:top-2"><X className="h-5 w-5" /></button>
+            <Image unoptimized src={source} alt={`Generated image: ${prompt}`} width={1600} height={1600} className="max-h-[90dvh] max-w-full rounded-lg object-contain" />
+          </div>
+        </div>
+      )}
+    </div>
+  );
 }
 
 const ChatMessageRow = React.memo(function ChatMessageRow({
@@ -362,6 +520,9 @@ const ChatMessageRow = React.memo(function ChatMessageRow({
   onSendMessage,
   language,
   scopeLabel,
+  generatedImageUrl,
+  generatingImage,
+  onRegenerateImage,
 }: ChatMessageRowProps) {
   return (
     <div className={`flex flex-col ${message.role === "user" ? "items-end" : "items-start"}`}>
@@ -384,7 +545,7 @@ const ChatMessageRow = React.memo(function ChatMessageRow({
           </div>
         )}
 
-        {showThinkingDots ? (
+        {message.generatedImagePrompt ? null : showThinkingDots ? (
           <div className="flex items-center gap-2 py-1 text-xs font-medium text-slate-500">
             <span className="flex gap-1">
               <span className="h-2 w-2 animate-bounce rounded-full bg-indigo-500 [animation-delay:-0.3s]" />
@@ -398,6 +559,16 @@ const ChatMessageRow = React.memo(function ChatMessageRow({
             content={message.content}
             isUser={message.role === "user"}
             isStreaming={isStreamingPlaceholder}
+          />
+        )}
+        {message.role === "assistant" && message.generatedImagePrompt && (
+          <GeneratedImageCard
+            imageUrl={generatedImageUrl}
+            thumbnail={message.generatedImageThumbnail}
+            prompt={message.generatedImagePrompt}
+            loading={generatingImage}
+            error={message.isError ? message.content : undefined}
+            onRegenerate={() => onRegenerateImage(message.generatedImagePrompt!)}
           />
         )}
         {message.role === "user" && message.attachmentCount ? (
@@ -418,7 +589,7 @@ const ChatMessageRow = React.memo(function ChatMessageRow({
           </div>
         )}
 
-        {message.role === "assistant" && !message.isError && message.content && !isStreamingPlaceholder && (
+        {message.role === "assistant" && !message.generatedImagePrompt && !message.isError && message.content && !isStreamingPlaceholder && (
           <div className="mt-2.5 space-y-2 border-t border-slate-200/80 pt-2">
             <div className="flex flex-wrap items-center gap-2">
               <button
@@ -454,7 +625,7 @@ const ChatMessageRow = React.memo(function ChatMessageRow({
                 sections={[{ text: message.content }]}
               />
 
-              {isLastAssistant && (
+              {isLastAssistant && !message.generatedImagePrompt && (
                 <button
                   type="button"
                   onClick={onRegenerate}
@@ -643,6 +814,9 @@ export function StudyChatBox({
   const [copiedId, setCopiedId] = useState<string | null>(null);
   const [attachmentMenuOpen, setAttachmentMenuOpen] = useState(false);
   const [attachmentStatus, setAttachmentStatus] = useState<string | null>(null);
+  const [createImageMode, setCreateImageMode] = useState(false);
+  const [generatedImageUrls, setGeneratedImageUrls] = useState<Record<string, string>>({});
+  const [generatingImageKeys, setGeneratingImageKeys] = useState<Record<string, boolean>>({});
   const [photos, setPhotos] = useState<ChatPhoto[]>([]);
   const [cameraOpen, setCameraOpen] = useState(false);
   const [cameraError, setCameraError] = useState("");
@@ -653,6 +827,8 @@ export function StudyChatBox({
   const photoInputRef = useRef<HTMLInputElement | null>(null);
   const cameraInputRef = useRef<HTMLInputElement | null>(null);
   const pdfInputRef = useRef<HTMLInputElement | null>(null);
+  const voiceBaseRef = useRef("");
+  const voiceListeningRef = useRef(false);
   const videoRef = useRef<HTMLVideoElement | null>(null);
   const cameraStreamRef = useRef<MediaStream | null>(null);
   const abortRef = useRef<AbortController | null>(null);
@@ -930,7 +1106,16 @@ export function StudyChatBox({
       localStorage.setItem(threadsStorageKey, JSON.stringify(threads));
       if (activeThreadId) localStorage.setItem(activeThreadStorageKey, activeThreadId);
     } catch {
-      console.error("Failed to save chat history to local storage.");
+      const compactThreads = threads.map((thread) => ({
+        ...thread,
+        messages: thread.messages.map((message) => ({ ...message, generatedImageThumbnail: undefined })),
+      }));
+      try {
+        localStorage.setItem(threadsStorageKey, JSON.stringify(compactThreads));
+        if (activeThreadId) localStorage.setItem(activeThreadStorageKey, activeThreadId);
+      } catch (error) {
+        console.error("Failed to save chat history to local storage.", error);
+      }
     }
   }, [
     threads,
@@ -1091,10 +1276,12 @@ export function StudyChatBox({
   }, [flushStreamDelta]);
 
   const sendMessage = useCallback(
-    async (textToSend?: string, overrideHistory?: LocalChatMsg[]) => {
+    async (textToSend?: string, overrideHistory?: LocalChatMsg[], forceImageGeneration = false) => {
+      if (voiceListeningRef.current) return;
       const typedQuery = (textToSend ?? input).trim();
       const photoAttachments = photos;
       const query = typedQuery || (photoAttachments.length ? "Please solve and explain the problem in the attached photo(s)." : "");
+      const generateImage = forceImageGeneration || createImageMode || detectImageIntent(query);
       if (
         !query ||
         streaming ||
@@ -1128,19 +1315,22 @@ export function StudyChatBox({
         createdAt: new Date().toISOString(),
       };
       const assistantPlaceholderId = `a-${Date.now()}`;
+      const imageGenerationKey = `${userId}:${assistantPlaceholderId}`;
       const assistantPlaceholder: LocalChatMsg = {
         id: assistantPlaceholderId,
         userId,
         streamKey: scopeKey,
         language,
         role: "assistant",
-        content: "",
+        content: generateImage ? "Generating your image…" : "",
+        generatedImagePrompt: generateImage ? query : undefined,
         createdAt: new Date().toISOString(),
       };
 
       pendingStreamRef.current = { messageId: assistantPlaceholderId, text: "", frameId: null };
       userScrolledUpRef.current = false;
       setInput("");
+      setCreateImageMode(false);
       photoAttachments.forEach((photo) => URL.revokeObjectURL(photo.preview));
       setPhotos([]);
       setMessages([...baseMessages, userMsg, assistantPlaceholder]);
@@ -1157,12 +1347,49 @@ export function StudyChatBox({
       );
       setStreaming(true);
       setWaitingFirstToken(true);
+      if (generateImage) setGeneratingImageKeys((previous) => ({ ...previous, [imageGenerationKey]: true }));
 
       const controller = new AbortController();
       abortRef.current = controller;
       let messageForTutor = query;
 
       try {
+        if (generateImage) {
+          const response = await fetch("/api/image/generate", {
+            method: "POST",
+            credentials: "include",
+            headers: { "Content-Type": "application/json" },
+            signal: controller.signal,
+            body: JSON.stringify({
+              prompt: query,
+              requestText: query,
+              explicitMode: forceImageGeneration || createImageMode,
+            }),
+          });
+          const result = await response.json() as { base64?: unknown; mimeType?: unknown; error?: string };
+          if (!response.ok) throw new Error(result.error || `Image generation failed (HTTP ${response.status}).`);
+          if (
+            typeof result.base64 !== "string" ||
+            !/^[A-Za-z0-9+/]+={0,2}$/.test(result.base64) ||
+            typeof result.mimeType !== "string" ||
+            !["image/png", "image/jpeg", "image/webp"].includes(result.mimeType)
+          ) {
+            throw new Error("The image provider returned an invalid image. Please try again.");
+          }
+          const imageUrl = `data:${result.mimeType};base64,${result.base64}`;
+          const thumbnail = await createImageThumbnail(imageUrl);
+          setGeneratedImageUrls((previous) => ({ ...previous, [imageGenerationKey]: imageUrl }));
+          setMessages((previous) => previous.map((message) => message.id === assistantPlaceholderId
+            ? {
+                ...message,
+                content: `Image created for: ${query}`,
+                generatedImagePrompt: query,
+                generatedImageThumbnail: thumbnail || undefined,
+              }
+            : message));
+          return;
+        }
+
         if (photoAttachments.length > 0) {
           const form = new FormData();
           form.append("text", typedQuery);
@@ -1171,7 +1398,7 @@ export function StudyChatBox({
           for (const photo of photoAttachments) {
             form.append("images", await compressChatPhoto(photo.file, photo.rotation), photo.file.name);
           }
-          const photoResponse = await fetch("/api/homework/solve", { method: "POST", body: form, signal: controller.signal });
+          const photoResponse = await fetch("/api/homework/solve", { method: "POST", body: form, signal: controller.signal, credentials: "include" });
           const photoResult = (await photoResponse.json()) as {
             readable?: boolean;
             questions_detected?: unknown[];
@@ -1183,6 +1410,7 @@ export function StudyChatBox({
         }
         const res = await fetch("/api/chat", {
           method: "POST",
+          credentials: "include",
           headers: { "Content-Type": "application/json" },
           signal: controller.signal,
           body: JSON.stringify({
@@ -1347,6 +1575,9 @@ export function StudyChatBox({
         );
       } finally {
         flushStreamDelta(assistantPlaceholderId);
+        if (generateImage) {
+          setGeneratingImageKeys((previous) => ({ ...previous, [imageGenerationKey]: false }));
+        }
         if (pendingStreamRef.current.messageId === assistantPlaceholderId) {
           pendingStreamRef.current.messageId = "";
         }
@@ -1358,6 +1589,7 @@ export function StudyChatBox({
     [
       input,
       streaming,
+      createImageMode,
       messages,
       photos,
       userId,
@@ -1443,14 +1675,14 @@ export function StudyChatBox({
     return `https://www.google.com/search?q=${encodeURIComponent(query)}`;
   }
 
-  const voice = useVoiceRecognition({
+  const voice = useVoiceInput({
     language,
-    onInterim: (interim) => setInput(interim),
-    onFinal: (finalText) => {
-      setInput(finalText);
-      sendMessage(finalText);
-    },
+    onInterim: (transcript) =>
+      setInput([voiceBaseRef.current, transcript].filter(Boolean).join(" ")),
+    onFinal: (transcript) =>
+      setInput([voiceBaseRef.current, transcript].filter(Boolean).join(" ")),
   });
+  voiceListeningRef.current = voice.listening;
 
   function selectLanguage(nextLanguage: LanguageCode) {
     stopSpeech();
@@ -1478,6 +1710,7 @@ export function StudyChatBox({
   function startNewChat() {
     if (streaming) return;
     setHistoryMobileOpen(false);
+    setCreateImageMode(false);
     stopSpeech();
     explanationAbortRef.current?.abort();
     explanationAbortRef.current = null;
@@ -1497,6 +1730,7 @@ export function StudyChatBox({
     const thread = threads.find((item) => item.id === threadId);
     if (!thread) return;
     setHistoryMobileOpen(false);
+    setCreateImageMode(false);
     stopSpeech();
     explanationAbortRef.current?.abort();
     explanationAbortRef.current = null;
@@ -1586,10 +1820,15 @@ export function StudyChatBox({
     sendMessage(query, priorHistory);
   }
 
+  function handleRegenerateImage(prompt: string) {
+    sendMessage(prompt, undefined, true);
+  }
+
   const rowActionsRef = useRef({
     copyMessage,
     handleRetry,
     handleRegenerateLast,
+    handleRegenerateImage,
     onOpenSuggestedTopic,
     sendMessage,
   });
@@ -1597,6 +1836,7 @@ export function StudyChatBox({
     copyMessage,
     handleRetry,
     handleRegenerateLast,
+    handleRegenerateImage,
     onOpenSuggestedTopic,
     sendMessage,
   };
@@ -1606,6 +1846,7 @@ export function StudyChatBox({
     []
   );
   const onRowRegenerate = useCallback(() => rowActionsRef.current.handleRegenerateLast(), []);
+  const onRowRegenerateImage = useCallback((prompt: string) => rowActionsRef.current.handleRegenerateImage(prompt), []);
   const onRowOpenTopic = useCallback(
     (subjectId: string, topicId: string) => rowActionsRef.current.onOpenSuggestedTopic(subjectId, topicId),
     []
@@ -1860,7 +2101,14 @@ export function StudyChatBox({
 
         <button
           type="button"
-          onClick={voice.toggle}
+          onClick={() => {
+            if (voice.listening) {
+              voice.stop();
+            } else {
+              voiceBaseRef.current = input.trim();
+              voice.start();
+            }
+          }}
           disabled={!historyLoaded || streaming}
           title={voice.listening ? "Stop voice input" : "Speak in Chrome/Edge"}
           className={`flex h-10 w-10 shrink-0 items-center justify-center rounded-full transition disabled:opacity-50 sm:h-11 sm:w-11 ${
@@ -1869,6 +2117,29 @@ export function StudyChatBox({
         >
           {voice.listening ? <MicOff className="h-4 w-4" /> : <Mic className="h-4 w-4" />}
         </button>
+        <button
+          type="button"
+          onClick={() => setCreateImageMode((enabled) => !enabled)}
+          disabled={!historyLoaded || streaming}
+          aria-label={createImageMode ? "Turn off Create Image mode" : "Turn on Create Image mode"}
+          aria-pressed={createImageMode}
+          title={createImageMode ? "Create Image mode is on" : "Create an image from your next prompt"}
+          className={`inline-flex h-10 shrink-0 items-center justify-center gap-1 rounded-full px-2 transition disabled:opacity-50 sm:h-11 sm:px-3 ${
+            createImageMode ? "bg-violet-100 text-violet-800 ring-1 ring-violet-300" : "text-slate-600 hover:bg-slate-100"
+          }`}
+        >
+          <WandSparkles className="h-4 w-4" />
+          <span className="hidden text-[11px] font-semibold sm:inline">Create Image</span>
+        </button>
+        {voice.listening && (
+          <button
+            type="button"
+            onClick={voice.stop}
+            className="min-h-10 shrink-0 rounded-xl bg-rose-600 px-3 text-xs font-bold text-white hover:bg-rose-700"
+          >
+            Stop
+          </button>
+        )}
 
         {streaming ? (
           <button
@@ -1883,7 +2154,7 @@ export function StudyChatBox({
         ) : (
           <button
             type="submit"
-            disabled={(!input.trim() && photos.length === 0) || !historyLoaded}
+            disabled={voice.listening || (!input.trim() && photos.length === 0) || !historyLoaded}
             aria-label="Send message"
             className="inline-flex h-10 w-10 shrink-0 items-center justify-center gap-1.5 rounded-full bg-indigo-600 text-xs font-bold text-white hover:bg-indigo-700 disabled:opacity-50 sm:h-11 sm:w-auto sm:px-4"
           >
@@ -2208,7 +2479,7 @@ export function StudyChatBox({
                   isLastAssistant={isLastAssistant}
                   isStreamingPlaceholder={isStreamingPlaceholder}
                   showThinkingDots={isLastAssistant && streaming && waitingFirstToken && !message.content}
-                  showRetry={Boolean(message.isError && message.retryQuery && !streaming)}
+                  showRetry={Boolean(message.isError && message.retryQuery && !message.generatedImagePrompt && !streaming)}
                   isCopied={copiedId === message.id}
                   onCopy={onRowCopy}
                   onRetry={onRowRetry}
@@ -2217,6 +2488,9 @@ export function StudyChatBox({
                   onSendMessage={onRowSendMessage}
                   language={language}
                   scopeLabel={chatMode === "general" ? "General doubt mode" : studentScopeContext || "Active syllabus scope"}
+                  generatedImageUrl={generatedImageUrls[`${userId}:${message.id}`]}
+                  generatingImage={Boolean(generatingImageKeys[`${userId}:${message.id}`])}
+                  onRegenerateImage={onRowRegenerateImage}
                 />
               );
             })}

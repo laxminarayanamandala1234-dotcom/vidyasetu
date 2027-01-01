@@ -1,6 +1,6 @@
 import crypto from "node:crypto";
 import { NextResponse } from "next/server";
-import { computeActiveStreamKey, getAuthenticatedUserId, getProfileByUserId } from "@/lib/auth";
+import { computeActiveStreamKey, ensureUserProfile, getAuthenticatedUserId } from "@/lib/auth";
 import {
   buildAudioExplanationInstruction,
   getAvailableChatProviders,
@@ -63,8 +63,7 @@ export async function GET(req: Request) {
   const userId = await getAuthenticatedUserId();
   if (!userId) return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
 
-  const profile = getProfileByUserId(userId);
-  if (!profile) return NextResponse.json({ error: "Profile not found" }, { status: 404 });
+  const profile = ensureUserProfile({ userId });
 
   const url = new URL(req.url);
   const mode = (url.searchParams.get("mode") as SyllabusMode) || "academic";
@@ -135,10 +134,7 @@ export async function POST(req: Request) {
     return NextResponse.json({ status: "error", error: "Message is required." }, { status: 400 });
   }
 
-  const profile = getProfileByUserId(userId);
-  if (!profile) {
-    return NextResponse.json({ status: "error", error: "Profile not found." }, { status: 404 });
-  }
+  const profile = ensureUserProfile({ userId });
 
   const chatId = typeof body.chatId === "string" ? body.chatId.trim() : "";
   if (body.chatId !== undefined && !/^[a-zA-Z0-9_-]{1,80}$/.test(chatId)) {
@@ -356,7 +352,7 @@ export async function DELETE(req: Request) {
   const userId = await getAuthenticatedUserId();
   if (!userId) return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
 
-  const profile = getProfileByUserId(userId);
+  const profile = ensureUserProfile({ userId });
   const url = new URL(req.url);
   const mode = (url.searchParams.get("mode") as SyllabusMode) || "academic";
   const generalMode = url.searchParams.get("general") === "true";
@@ -366,12 +362,8 @@ export async function DELETE(req: Request) {
   }
   const db = getDb();
 
-  if (profile) {
-    const baseStreamKey = `${computeActiveStreamKey(profile, mode)}${generalMode ? ":general" : ""}`;
-    const streamKey = chatId ? `${baseStreamKey}:chat:${chatId}` : baseStreamKey;
-    db.prepare("DELETE FROM chat_messages WHERE user_id = ? AND stream_key = ?").run(userId, streamKey);
-  } else {
-    db.prepare("DELETE FROM chat_messages WHERE user_id = ?").run(userId);
-  }
+  const baseStreamKey = `${computeActiveStreamKey(profile, mode)}${generalMode ? ":general" : ""}`;
+  const streamKey = chatId ? `${baseStreamKey}:chat:${chatId}` : baseStreamKey;
+  db.prepare("DELETE FROM chat_messages WHERE user_id = ? AND stream_key = ?").run(userId, streamKey);
   return NextResponse.json({ ok: true });
 }

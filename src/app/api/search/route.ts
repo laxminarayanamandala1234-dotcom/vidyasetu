@@ -1,5 +1,5 @@
 import { NextResponse } from "next/server";
-import { getAuthenticatedUserId, getProfileByUserId } from "@/lib/auth";
+import { ensureUserProfile, getAuthenticatedUserId } from "@/lib/auth";
 import { getTopicNoteContent } from "@/data/notes-content";
 import { checkRateLimit, getClientIp } from "@/lib/rate-limit";
 import { redisGetJson, redisSetJson } from "@/lib/redis";
@@ -41,7 +41,7 @@ export async function GET(req: Request) {
   }
 
   const skipFallback = url.searchParams.get("skip_fallback") === "true";
-  const profile = userId ? getProfileByUserId(userId) : null;
+  const profile = userId ? ensureUserProfile({ userId }) : null;
   const scope = resolveSearchScope((key) => url.searchParams.get(key), profile);
   const googleSearchUrl = `https://www.google.com/search?q=${encodeURIComponent(query)}`;
   const cacheKey = buildSearchCacheKey(scope, query);

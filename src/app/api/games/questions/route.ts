@@ -7,7 +7,7 @@ import {
   sameCurriculumSelection,
 } from "@/data/academic-catalog";
 import { MCQ_BANK, getScopedMcqs } from "@/data/games-bank";
-import { getAuthenticatedUserId, getProfileByUserId } from "@/lib/auth";
+import { ensureUserProfile, getAuthenticatedUserId } from "@/lib/auth";
 import { runStreamingChatWithFallback, getAvailableChatProviders } from "@/lib/chat-stream";
 import { questionContentHash } from "@/lib/question-hash";
 import { redisGetJson, redisSetJson } from "@/lib/redis";
@@ -103,9 +103,13 @@ function buildPrompt(params: {
   language: QuestionLanguage;
   topicOptions: string[];
   retry: boolean;
+  gameLevel?: number;
 }): string {
   return [
     "Generate academic multiple-choice questions for VidyaSetu Game Arena.",
+    params.gameLevel
+      ? `Progression stage: Level ${params.gameLevel} of 10. Levels 1-3 are Foundations, 4-6 Intermediate, 7-9 Exam-Level, and Level 10 is a Boss/Master Challenge.`
+      : "",
     `Generate exactly ${params.count} distinct questions.`,
     `Exam/stream: ${params.track}. Board/branch/class/year: ${params.level}.`,
     `Subject: ${params.subject}. Topic/unit: ${params.topic}.`,
@@ -139,7 +143,7 @@ export async function POST(req: Request) {
     return NextResponse.json({ error: "Invalid JSON request body." }, { status: 400 });
   }
 
-  const profile = getProfileByUserId(userId);
+  const profile = ensureUserProfile({ userId });
   const requestedTrackId = typeof body.trackId === "string" ? body.trackId : "";
   const trackOptions = getCurriculumTrackOptions();
   const requestedTrack = trackOptions.find((option) => option.value === requestedTrackId);
@@ -160,11 +164,24 @@ export async function POST(req: Request) {
     scopeOptions[0];
   const levelValue = scopeOption?.value || "";
   const count = Number(body.count);
-  const difficulty = typeof body.difficulty === "string" ? body.difficulty : "";
+  const requestedDifficulty = typeof body.difficulty === "string" ? body.difficulty : "";
+  const gameLevel = body.gameLevel === undefined ? null : Number(body.gameLevel);
   const language = typeof body.language === "string" ? body.language : "";
   const fresh = body.fresh === true;
   if (!track || !scopeOption) return NextResponse.json({ error: "No curriculum is configured yet for this selection." }, { status: 422 });
-  if (!QUESTION_COUNTS.has(count)) return NextResponse.json({ error: "Question count must be 10, 15, 20, or 25." }, { status: 400 });
+  if (gameLevel !== null && (!Number.isInteger(gameLevel) || gameLevel < 1 || gameLevel > 10)) {
+    return NextResponse.json({ error: "Game level must be from 1 to 10." }, { status: 400 });
+  }
+  if (gameLevel !== null ? ![10, 15].includes(count) : !QUESTION_COUNTS.has(count)) {
+    return NextResponse.json({ error: gameLevel !== null ? "A level requires 10 or 15 questions." : "Question count must be 10, 15, 20, or 25." }, { status: 400 });
+  }
+  const difficulty = gameLevel === null
+    ? requestedDifficulty
+    : gameLevel <= 3
+      ? "Easy"
+      : gameLevel <= 6
+        ? "Medium"
+        : "Hard";
   if (!DIFFICULTIES.has(difficulty)) return NextResponse.json({ error: "Choose Easy, Medium, Hard, or Mixed difficulty." }, { status: 400 });
   if (!LANGUAGES.has(language as LanguageCode)) return NextResponse.json({ error: "Unsupported question language." }, { status: 400 });
 
@@ -191,7 +208,7 @@ export async function POST(req: Request) {
     .filter(Boolean)
     .join(" • ");
   const cacheKey = `game-questions:v1:${questionContentHash([
-    trackId, levelValue, subjectId, topicId, difficulty, String(count), language,
+    trackId, levelValue, subjectId, topicId, String(gameLevel || ""), difficulty, String(count), language,
   ].join("|"))}`;
   const cached = !fresh ? await readCache(cacheKey) : null;
   const alreadySeen = new Set(
@@ -282,6 +299,7 @@ export async function POST(req: Request) {
             language: language as QuestionLanguage,
             topicOptions: targetTopics.map(({ topic }) => topic.title),
             retry: attempts > 1,
+            gameLevel: gameLevel || undefined,
           }),
         }],
         signal: req.signal,

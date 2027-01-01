@@ -227,20 +227,6 @@ export interface StudyPlanBlock {
   createdAt: string;
 }
 
-export interface WeakTopicItem {
-  id: string;
-  userId: string;
-  streamKey: string;
-  subjectId: string;
-  subjectName: string;
-  topicId: string;
-  topicTitle: string;
-  reason: string;
-  missCount: number;
-  status: "needs_revision" | "resolved";
-  lastFlaggedAt: string;
-}
-
 export interface ChatMessageItem {
   id: string;
   userId: string;
