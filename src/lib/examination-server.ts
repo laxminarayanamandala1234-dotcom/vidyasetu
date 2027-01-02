@@ -3,14 +3,126 @@ import { computeActiveStreamKey } from "@/lib/auth";
 import { getScopedMcqs } from "@/data/games-bank";
 import { getDb } from "@/lib/db";
 import { calculateGrade, type GradeCode } from "@/lib/grade-system";
-import type { ExaminationAnswerReview, ExaminationPaper, ExaminationQuestion, ExaminationResult, ExaminationSummary } from "@/lib/examination-data";
+import type {
+  ExaminationAnswerReview,
+  ExaminationPaper,
+  ExaminationResult,
+  ExaminationSummary,
+  OralVivaQuestion,
+  OralVivaReviewItem,
+} from "@/lib/examination-data";
 import { questionContentHash } from "@/lib/question-hash";
 import { getSupabaseAdmin } from "@/lib/supabase";
 import type { McqQuestion, StudentProfile, SyllabusMode } from "@/lib/types";
 
 export const DAILY_EXAM_QUESTION_COUNT = 20;
-export const DAILY_EXAM_DURATION_MINUTES = 30;
-export const DAILY_EXAM_TOTAL_MARKS = 30;
+export const DAILY_EXAM_DURATION_MINUTES = 35;
+export const DAILY_EXAM_WRITTEN_MARKS = 30;
+export const DAILY_EXAM_ORAL_MARKS = 10;
+export const DAILY_EXAM_TOTAL_MARKS = DAILY_EXAM_WRITTEN_MARKS + DAILY_EXAM_ORAL_MARKS;
+
+export interface StoredOralQuestion extends OralVivaQuestion {
+  expectedConcepts: string[];
+  sampleAnswer: string;
+}
+
+const STOP_WORDS = new Set([
+  "the", "and", "for", "with", "that", "this", "from", "are", "was", "were", "have", "has",
+  "had", "will", "would", "could", "should", "into", "over", "under", "about", "which", "when",
+  "where", "what", "why", "how", "because", "while", "their", "there", "these", "those", "only",
+  "also", "than", "then", "used", "using", "each", "both", "very", "such", "more", "most", "some",
+  "does", "done", "been", "being", "they", "them", "your", "ours", "make", "makes", "made",
+]);
+
+function extractKeyConcepts(text: string, fallbackOption: string): string[] {
+  const combined = `${fallbackOption} ${text}`;
+  const rawTokens = combined
+    .toLowerCase()
+    .replace(/[^a-z0-9+\-*/= ]+/g, " ")
+    .split(/\s+/)
+    .filter((token) => token.length >= 3 && !STOP_WORDS.has(token));
+  const unique: string[] = [];
+  for (const token of rawTokens) {
+    if (!unique.includes(token)) unique.push(token);
+    if (unique.length >= 6) break;
+  }
+  return unique.length > 0 ? unique : fallbackOption.toLowerCase().split(/\s+/).filter(Boolean).slice(0, 3);
+}
+
+export function deriveOralQuestions(paper: Pick<StoredDailyExam, "examDate" | "streamKey" | "questions">): StoredOralQuestion[] {
+  const pickIndices = [1, 10, 18].filter((idx) => idx < paper.questions.length);
+  const marksList = [3, 3, 4];
+  return pickIndices.map((qIdx, order) => {
+    const q = paper.questions[qIdx];
+    const correctOption = q.options[q.correctIndex] || "";
+    const id = `oral-${questionContentHash(`${paper.examDate}:${paper.streamKey}:${order}:${q.topicTitle}`)}`;
+    const expectedConcepts = extractKeyConcepts(q.explanation, correctOption);
+    return {
+      id,
+      topicTitle: q.topicTitle,
+      prompt: `In your own words, briefly explain the core concept behind "${q.topicTitle}": ${q.question.replace(/\?$/, "")}? Give the key reasoning or example.`,
+      marks: marksList[order] ?? 3,
+      expectedConcepts,
+      sampleAnswer: `${correctOption}. ${q.explanation}`.slice(0, 300),
+    };
+  });
+}
+
+export function gradeOralAnswers(
+  oralQuestions: StoredOralQuestion[],
+  oralAnswers: Record<string, string>
+): { oralReview: OralVivaReviewItem[]; oralMarks: number; oralTotalMarks: number } {
+  let oralMarks = 0;
+  let oralTotalMarks = 0;
+  const oralReview: OralVivaReviewItem[] = oralQuestions.map((oq) => {
+    oralTotalMarks += oq.marks;
+    const transcript = (oralAnswers[oq.id] || "").trim().slice(0, 1200);
+    if (!transcript) {
+      return {
+        questionId: oq.id,
+        topicTitle: oq.topicTitle,
+        prompt: oq.prompt,
+        studentTranscript: "",
+        matchedConcepts: [],
+        expectedConceptsCount: oq.expectedConcepts.length,
+        marks: oq.marks,
+        marksAwarded: 0,
+        feedback: `No oral response recorded. Key idea: ${oq.sampleAnswer}`,
+      };
+    }
+    const normalized = transcript.toLowerCase();
+    const matchedConcepts = oq.expectedConcepts.filter((concept) => normalized.includes(concept));
+    const conceptRatio = oq.expectedConcepts.length > 0 ? matchedConcepts.length / oq.expectedConcepts.length : 0;
+    const wordCount = transcript.split(/\s+/).filter(Boolean).length;
+    const effortBonus = wordCount >= 10 ? 0.25 : wordCount >= 5 ? 0.12 : 0;
+    const rawScore = Math.min(1, conceptRatio * 1.15 + effortBonus);
+    const marksAwarded = rawScore >= 0.72
+      ? oq.marks
+      : rawScore >= 0.45
+        ? Math.max(1, Math.round(oq.marks * 0.65))
+        : rawScore >= 0.22
+          ? 1
+          : 0;
+    oralMarks += marksAwarded;
+    const feedback = marksAwarded === oq.marks
+      ? "Clear oral explanation covering the key concepts!"
+      : marksAwarded > 0
+        ? `Good attempt (${matchedConcepts.length}/${oq.expectedConcepts.length} key concepts mentioned). Ideal summary: ${oq.sampleAnswer}`
+        : `Needs more detail on key concepts (${oq.expectedConcepts.slice(0, 4).join(", ")}). Reference: ${oq.sampleAnswer}`;
+    return {
+      questionId: oq.id,
+      topicTitle: oq.topicTitle,
+      prompt: oq.prompt,
+      studentTranscript: transcript,
+      matchedConcepts,
+      expectedConceptsCount: oq.expectedConcepts.length,
+      marks: oq.marks,
+      marksAwarded,
+      feedback,
+    };
+  });
+  return { oralReview, oralMarks, oralTotalMarks };
+}
 
 export interface StoredExamQuestion extends McqQuestion {
   marks: 1 | 2;
@@ -279,6 +391,9 @@ async function writeRemotePaper(paper: StoredDailyExam): Promise<StoredDailyExam
 }
 
 export function toPublicExamPaper(paper: StoredDailyExam): Omit<ExaminationPaper, "nextExamAt" | "hasOfficialAttempt" | "officialResult" | "storageMode" | "syncPending"> {
+  const oralQuestions = deriveOralQuestions(paper);
+  const oralTotalMarks = oralQuestions.reduce((sum, q) => sum + q.marks, 0);
+  const writtenTotalMarks = paper.questions.reduce((sum, q) => sum + q.marks, 0);
   return {
     id: paper.id,
     examDate: paper.examDate,
@@ -286,7 +401,9 @@ export function toPublicExamPaper(paper: StoredDailyExam): Omit<ExaminationPaper
     streamLabel: paper.streamLabel,
     title: paper.title,
     durationMinutes: paper.durationMinutes,
-    totalMarks: paper.totalMarks,
+    totalMarks: writtenTotalMarks + oralTotalMarks,
+    writtenTotalMarks,
+    oralTotalMarks,
     questions: paper.questions.map(({ id, subjectId, topicTitle, difficulty, question, options, marks }) => ({
       id,
       subjectId,
@@ -294,6 +411,13 @@ export function toPublicExamPaper(paper: StoredDailyExam): Omit<ExaminationPaper
       difficulty,
       question,
       options,
+      marks,
+    })),
+    // Never send expectedConcepts or sampleAnswer before submission!
+    oralQuestions: oralQuestions.map(({ id, topicTitle, prompt, marks }) => ({
+      id,
+      topicTitle,
+      prompt,
       marks,
     })),
   };
@@ -351,15 +475,45 @@ function parseAnswers(value: unknown): Record<string, number | null> {
   return answers;
 }
 
+function parseOralReview(value: unknown): OralVivaReviewItem[] {
+  let parsed = value;
+  if (typeof parsed === "string") {
+    try {
+      parsed = JSON.parse(parsed) as unknown;
+    } catch {
+      return [];
+    }
+  }
+  return Array.isArray(parsed) ? (parsed as OralVivaReviewItem[]) : [];
+}
+
 export function mapAttemptResult(row: Record<string, unknown>, paper?: StoredDailyExam): ExaminationResult {
   const isOfficial = row.is_official === true || row.is_official === 1;
+  const totalMarks = Number(row.total_marks || paper?.totalMarks || 0);
+  const marksObtained = Number(row.marks_obtained || 0);
+  const oralTotalMarks = row.oral_total_marks !== undefined && row.oral_total_marks !== null
+    ? Number(row.oral_total_marks)
+    : undefined;
+  const oralMarks = row.oral_marks !== undefined && row.oral_marks !== null
+    ? Number(row.oral_marks)
+    : undefined;
+  const writtenTotalMarks = row.written_total_marks !== undefined && row.written_total_marks !== null
+    ? Number(row.written_total_marks)
+    : undefined;
+  const writtenMarks = row.written_marks !== undefined && row.written_marks !== null
+    ? Number(row.written_marks)
+    : undefined;
   return {
     id: String(row.id || ""),
     examDate: String(row.exam_date || "").slice(0, 10),
     streamKey: String(row.stream_key || ""),
     streamLabel: String(row.stream_label || paper?.streamLabel || row.stream_key || ""),
-    marksObtained: Number(row.marks_obtained || 0),
-    totalMarks: Number(row.total_marks || paper?.totalMarks || 0),
+    marksObtained,
+    totalMarks,
+    writtenMarks,
+    writtenTotalMarks,
+    oralMarks,
+    oralTotalMarks,
     percentage: Number(row.percentage || 0),
     grade: String(row.grade || "F") as GradeCode,
     gradePoint: Number(row.grade_point || 0),
@@ -372,6 +526,7 @@ export function mapAttemptResult(row: Record<string, unknown>, paper?: StoredDai
     submittedAt: String(row.submitted_at || ""),
     isOfficial,
     review: paper ? createReview(paper, parseAnswers(row.answers_json)).review : [],
+    oralReview: parseOralReview(row.oral_review_json),
     storageMode: typeof row.storage_mode === "string" ? row.storage_mode as "supabase" | "local" : undefined,
     syncPending: row.sync_pending === true,
   };
@@ -466,15 +621,21 @@ export async function persistExamAttempt(input: {
   userId: string;
   paper: StoredDailyExam;
   answers: Record<string, number | null>;
+  oralAnswers?: Record<string, string>;
   isOfficial: boolean;
   timeTakenSec: number;
   tabSwitchCount: number;
 }): Promise<{ result: ExaminationResult; syncPending: boolean; duplicate: boolean }> {
   const score = createReview(input.paper, input.answers);
-  const grade = calculateGrade(score.marksObtained, input.paper.totalMarks);
+  const writtenTotalMarks = input.paper.questions.reduce((sum, q) => sum + q.marks, 0);
+  const oralQuestions = deriveOralQuestions(input.paper);
+  const oral = gradeOralAnswers(oralQuestions, input.oralAnswers || {});
+  const totalMarks = writtenTotalMarks + oral.oralTotalMarks;
+  const combinedMarks = score.marksObtained + oral.oralMarks;
+  const grade = calculateGrade(combinedMarks, totalMarks);
   const id = crypto.randomUUID();
   const submittedAt = new Date().toISOString();
-  const row = {
+  const baseRow = {
     id,
     user_id: input.userId,
     daily_exam_id: input.paper.id,
@@ -482,8 +643,8 @@ export async function persistExamAttempt(input: {
     stream_key: input.paper.streamKey,
     is_official: input.isOfficial,
     answers_json: input.answers,
-    marks_obtained: score.marksObtained,
-    total_marks: input.paper.totalMarks,
+    marks_obtained: combinedMarks,
+    total_marks: totalMarks,
     percentage: grade.percentage,
     grade: grade.grade,
     grade_point: grade.gradePoint,
@@ -495,14 +656,36 @@ export async function persistExamAttempt(input: {
     tab_switch_count: input.tabSwitchCount,
     submitted_at: submittedAt,
   };
+  const extendedRow = {
+    ...baseRow,
+    written_marks: score.marksObtained,
+    written_total_marks: writtenTotalMarks,
+    oral_marks: oral.oralMarks,
+    oral_total_marks: oral.oralTotalMarks,
+    oral_review_json: oral.oralReview,
+  };
 
   const supabase = getSupabaseAdmin();
   if (supabase) {
     try {
-      const { data, error } = await supabase.from("exam_attempts").insert(row).select("*").maybeSingle();
+      let insertRes = await supabase.from("exam_attempts").insert(extendedRow).select("*").maybeSingle();
+      // Fallback if optional oral migration hasn't been executed on Supabase yet.
+      if (insertRes.error && /column .* does not exist/i.test(insertRes.error.message || "")) {
+        insertRes = await supabase.from("exam_attempts").insert(baseRow).select("*").maybeSingle();
+      }
+      const { data, error } = insertRes;
       if (!error && data) {
         return {
-          result: { ...mapAttemptResult(data as Record<string, unknown>, input.paper), review: score.review, storageMode: "supabase" },
+          result: {
+            ...mapAttemptResult(data as Record<string, unknown>, input.paper),
+            writtenMarks: score.marksObtained,
+            writtenTotalMarks,
+            oralMarks: oral.oralMarks,
+            oralTotalMarks: oral.oralTotalMarks,
+            review: score.review,
+            oralReview: oral.oralReview,
+            storageMode: "supabase",
+          },
           syncPending: false,
           duplicate: false,
         };
@@ -528,8 +711,9 @@ export async function persistExamAttempt(input: {
     db.prepare(
       `INSERT INTO exam_attempts
         (id, user_id, daily_exam_id, exam_date, stream_key, is_official, answers_json, marks_obtained, total_marks,
+         written_marks, written_total_marks, oral_marks, oral_total_marks, oral_review_json,
          percentage, grade, grade_point, passed, correct_count, wrong_count, unanswered_count, time_taken_sec, tab_switch_count, submitted_at)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
     ).run(
       id,
       input.userId,
@@ -538,8 +722,13 @@ export async function persistExamAttempt(input: {
       input.paper.streamKey,
       input.isOfficial ? 1 : 0,
       JSON.stringify(input.answers),
+      combinedMarks,
+      totalMarks,
       score.marksObtained,
-      input.paper.totalMarks,
+      writtenTotalMarks,
+      oral.oralMarks,
+      oral.oralTotalMarks,
+      JSON.stringify(oral.oralReview),
       grade.percentage,
       grade.grade,
       grade.gradePoint,
@@ -571,8 +760,12 @@ export async function persistExamAttempt(input: {
       examDate: input.paper.examDate,
       streamKey: input.paper.streamKey,
       streamLabel: input.paper.streamLabel,
-      marksObtained: score.marksObtained,
-      totalMarks: input.paper.totalMarks,
+      marksObtained: combinedMarks,
+      totalMarks,
+      writtenMarks: score.marksObtained,
+      writtenTotalMarks,
+      oralMarks: oral.oralMarks,
+      oralTotalMarks: oral.oralTotalMarks,
       percentage: grade.percentage,
       grade: grade.grade,
       gradePoint: grade.gradePoint,
@@ -585,6 +778,7 @@ export async function persistExamAttempt(input: {
       submittedAt,
       isOfficial: input.isOfficial,
       review: score.review,
+      oralReview: oral.oralReview,
       storageMode: "local",
       syncPending: true,
     },
@@ -608,7 +802,7 @@ async function remoteOfficialRows(userId: string): Promise<{ rows: Record<string
   try {
     const { data, error } = await supabase
       .from("exam_attempts")
-      .select("id,user_id,daily_exam_id,exam_date,stream_key,is_official,answers_json,marks_obtained,total_marks,percentage,grade,grade_point,passed,correct_count,wrong_count,unanswered_count,time_taken_sec,tab_switch_count,submitted_at")
+      .select("*")
       .eq("user_id", userId)
       .eq("is_official", true)
       .order("submitted_at", { ascending: false })

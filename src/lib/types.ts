@@ -1,4 +1,5 @@
 export type StreamType = "school" | "inter" | "engineering";
+export type EducationLevel = "school" | "inter" | "btech" | "degree_other";
 export type SchoolBoard = "TS" | "AP" | "CBSE" | "ICSE";
 export type InterBoard = "TGBIE" | "BIEAP";
 export type InterGroup = "MPC" | "BiPC" | "MEC" | "CEC" | "HEC" | "ACE";
@@ -65,6 +66,15 @@ export interface StudentProfile {
   engSemester: string; // "1" | "2"
   engBranch: string; // "CSE" | "ECE" | "IT"
   competitiveTrack: CompetitiveTrack;
+  educationLevel?: EducationLevel;
+  tenthPercentage?: string;
+  tenthBoard?: string;
+  tenthHallTicket?: string;
+  interPercentage?: string;
+  wroteCompetitiveExam?: boolean;
+  competitiveExamName?: string;
+  competitiveExamScore?: string;
+  registrationComplete?: boolean;
   preferredLanguage: LanguageCode;
   dailyStudyHours: number;
   onboardingCompleted: boolean;

@@ -34,8 +34,9 @@ import {
   Share2,
   WandSparkles,
 } from "lucide-react";
-import type { ChatMessageItem, LanguageCode, SyllabusMode } from "@/lib/types";
+import type { ChatMessageItem, LanguageCode, StudentProfile, SyllabusMode } from "@/lib/types";
 import type { ChatLanguageStyle } from "@/lib/chat-stream";
+import { HomeworkSolver } from "@/components/HomeworkSolver";
 import { useVoiceInput } from "@/lib/useVoiceInput";
 import { buildWhatsAppUrl } from "@/lib/whatsapp";
 import { SpeechControls } from "@/components/SpeechControls";
@@ -73,6 +74,7 @@ function speechTextForMessage(message: LocalChatMsg): string {
 interface StudyChatBoxProps {
   userId?: string;
   userName?: string;
+  profile?: StudentProfile;
   preferredLanguage: LanguageCode;
   activeNoteContext?: ActiveNoteContextPayload | null;
   onClearActiveNoteContext?: () => void;
@@ -81,6 +83,8 @@ interface StudyChatBoxProps {
   initialPrompt?: string | null;
   onInitialPromptConsumed?: () => void;
   onOpenHomework?: () => void;
+  autoOpenHomework?: boolean;
+  onAutoOpenHomeworkHandled?: () => void;
   scopeKey?: string;
   onRefreshSyllabus?: () => Promise<void>;
   onOpenSuggestedTopic: (subjectId: string, topicId: string) => void;
@@ -313,8 +317,7 @@ const LANG_META: Record<LanguageCode, { label: string; placeholder: string }> = 
   },
 };
 
-const PRIMARY_LANGUAGES: LanguageCode[] = ["en", "te", "hi"];
-const ADDITIONAL_LANGUAGES: LanguageCode[] = ["ta", "kn", "ml", "mr", "bn", "gu", "pa", "ur"];
+const ALL_LANGUAGES: LanguageCode[] = ["en", "te", "hi", "ta", "kn", "ml", "mr", "bn", "gu", "pa", "ur"];
 const MAX_RAW_CHAT_PHOTO_BYTES = 15 * 1024 * 1024;
 
 function isLanguageCode(value: string): value is LanguageCode {
@@ -776,6 +779,7 @@ function buildFollowUpChips(content: string, language: LanguageCode): string[] {
 export function StudyChatBox({
   userId = "anon",
   userName = "Student",
+  profile,
   preferredLanguage,
   activeNoteContext,
   onClearActiveNoteContext,
@@ -783,7 +787,8 @@ export function StudyChatBox({
   studentScopeContext,
   initialPrompt,
   onInitialPromptConsumed,
-  onOpenHomework,
+  autoOpenHomework = false,
+  onAutoOpenHomeworkHandled,
   scopeKey = "",
   onRefreshSyllabus,
   onOpenSuggestedTopic,
@@ -823,6 +828,7 @@ export function StudyChatBox({
   const [photos, setPhotos] = useState<ChatPhoto[]>([]);
   const [cameraOpen, setCameraOpen] = useState(false);
   const [cameraError, setCameraError] = useState("");
+  const [homeworkOpen, setHomeworkOpen] = useState(false);
 
   const scrollContainerRef = useRef<HTMLDivElement | null>(null);
   const endRef = useRef<HTMLDivElement | null>(null);
@@ -861,6 +867,14 @@ export function StudyChatBox({
   useBackOverlay(attachmentMenuOpen, () => setAttachmentMenuOpen(false));
   useBackOverlay(historyMobileOpen, () => setHistoryMobileOpen(false));
   useBackOverlay(explanationMobileOpen, () => setExplanationMobileOpen(false));
+  useBackOverlay(homeworkOpen, () => setHomeworkOpen(false));
+
+  useEffect(() => {
+    if (autoOpenHomework) {
+      setHomeworkOpen(true);
+      onAutoOpenHomeworkHandled?.();
+    }
+  }, [autoOpenHomework, onAutoOpenHomeworkHandled]);
 
   useEffect(() => {
     if (!cameraOpen) {
@@ -1358,7 +1372,7 @@ export function StudyChatBox({
 
       try {
         if (generateImage) {
-          const response = await fetch("/api/image/generate", {
+          const response = await fetch("/api/chat/image", {
             method: "POST",
             credentials: "include",
             headers: { "Content-Type": "application/json" },
@@ -2021,8 +2035,21 @@ export function StudyChatBox({
             <div
               role="menu"
               aria-label="Chat attachments"
-              className="absolute bottom-12 left-0 z-20 w-48 rounded-xl border border-slate-200 bg-white p-1.5 shadow-lg"
+              className="absolute bottom-12 left-0 z-20 w-52 rounded-xl border border-slate-200 bg-white p-1.5 shadow-lg"
             >
+              {profile && (
+                <button
+                  type="button"
+                  role="menuitem"
+                  onClick={() => {
+                    setAttachmentMenuOpen(false);
+                    setHomeworkOpen(true);
+                  }}
+                  className="flex w-full items-center gap-2 rounded-lg bg-indigo-50/80 px-3 py-2 text-left text-xs font-bold text-indigo-800 hover:bg-indigo-100"
+                >
+                  <BookOpenCheck className="h-4 w-4" /> Homework Solver
+                </button>
+              )}
               <button
                 type="button"
                 role="menuitem"
@@ -2345,15 +2372,6 @@ export function StudyChatBox({
         </div>
 
         <div className="flex w-full flex-nowrap items-center gap-1.5 overflow-x-auto pb-0.5 sm:w-auto sm:flex-wrap sm:justify-end sm:gap-2 sm:overflow-visible sm:pb-0">
-          {onOpenHomework && (
-            <button
-              type="button"
-              onClick={onOpenHomework}
-              className="inline-flex min-h-9 shrink-0 items-center gap-1.5 rounded-lg border border-indigo-200 bg-indigo-50 px-2.5 text-xs font-semibold text-indigo-800 sm:min-h-11"
-            >
-              <BookOpenCheck className="h-3.5 w-3.5 sm:h-4 sm:w-4" /> Homework
-            </button>
-          )}
           <div role="group" aria-label="Chat mode" className="inline-flex min-h-9 shrink-0 items-center rounded-xl bg-slate-100 p-1 sm:min-h-11">
             <button type="button" aria-pressed={!generalMode} onClick={() => setChatMode("syllabus")} className={`min-h-7 rounded-lg px-2.5 text-[11px] font-bold sm:min-h-9 ${!generalMode ? "bg-white text-indigo-700 shadow-sm" : "text-slate-600"}`}>Syllabus</button>
             <button type="button" aria-pressed={generalMode} onClick={() => setChatMode("general")} className={`min-h-7 whitespace-nowrap rounded-lg px-2.5 text-[11px] font-bold sm:min-h-9 ${generalMode ? "bg-white text-indigo-700 shadow-sm" : "text-slate-600"}`}>General doubt</button>
@@ -2390,37 +2408,25 @@ export function StudyChatBox({
               Explain
             </button>
           </div>
-          <div className="inline-flex shrink-0 items-center gap-1 rounded-xl bg-slate-100 p-1">
-            <Languages className="ml-1.5 h-3.5 w-3.5 text-slate-500" />
-            {PRIMARY_LANGUAGES.map((code) => (
-              <button
-                key={code}
-                type="button"
-                onClick={() => selectLanguage(code)}
-                className={`rounded-lg px-2 py-1 text-xs font-bold transition sm:px-2.5 ${
-                  language === code ? "bg-white text-indigo-700 shadow-xs" : "text-slate-600"
-                }`}
-              >
-                {LANG_META[code].label}
-              </button>
-            ))}
-          </div>
-          <select
-            aria-label="More languages"
-            value={PRIMARY_LANGUAGES.includes(language) ? "" : language}
-            onChange={(event) => {
-              const selectedLanguage = event.currentTarget.value;
-              if (isLanguageCode(selectedLanguage)) selectLanguage(selectedLanguage);
-            }}
-            className="shrink-0 max-w-[140px] rounded-xl border border-slate-200 bg-white px-2 py-1.5 text-xs font-semibold text-slate-700 outline-none focus:border-indigo-500 focus:ring-2 focus:ring-indigo-100 sm:max-w-[150px] sm:px-2.5"
-          >
-            <option value="">More languages</option>
-            {ADDITIONAL_LANGUAGES.map((code) => (
-              <option key={code} value={code}>
-                {LANG_META[code].label}
-              </option>
-            ))}
-          </select>
+          <label className="inline-flex shrink-0 items-center gap-1.5 rounded-xl border border-slate-200 bg-slate-50 px-2.5 py-1 text-xs font-semibold text-slate-700 focus-within:border-indigo-500 focus-within:ring-2 focus-within:ring-indigo-100 sm:min-h-10">
+            <Languages className="h-3.5 w-3.5 shrink-0 text-indigo-600" />
+            <span className="sr-only">Languages</span>
+            <select
+              aria-label="Languages"
+              value={language}
+              onChange={(event) => {
+                const selectedLanguage = event.currentTarget.value;
+                if (isLanguageCode(selectedLanguage)) selectLanguage(selectedLanguage);
+              }}
+              className="min-h-7 max-w-[140px] bg-transparent pr-1 text-xs font-bold text-slate-800 outline-none sm:max-w-[160px]"
+            >
+              {ALL_LANGUAGES.map((code) => (
+                <option key={code} value={code}>
+                  {LANG_META[code].label}
+                </option>
+              ))}
+            </select>
+          </label>
         </div>
       </div>
 
@@ -2697,6 +2703,41 @@ export function StudyChatBox({
               >
                 Capture
               </button>
+            </div>
+          </div>
+        </div>
+      )}
+      {homeworkOpen && profile && (
+        <div
+          className="fixed inset-0 z-[75] flex items-center justify-center bg-slate-950/70 p-2 sm:p-4"
+          role="dialog"
+          aria-modal="true"
+          aria-label="Homework Solver"
+        >
+          <div className="flex max-h-[95dvh] w-full max-w-5xl flex-col overflow-hidden rounded-2xl bg-slate-50 shadow-2xl">
+            <div className="flex shrink-0 items-center justify-between border-b border-slate-200 bg-white px-4 py-2.5">
+              <div className="flex items-center gap-2">
+                <BookOpenCheck className="h-4 w-4 text-indigo-600" />
+                <span className="text-sm font-extrabold text-slate-900">Homework Solver</span>
+              </div>
+              <button
+                type="button"
+                aria-label="Close Homework Solver"
+                onClick={() => setHomeworkOpen(false)}
+                className="flex h-10 w-10 items-center justify-center rounded-lg text-slate-600 hover:bg-slate-100"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+            <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain">
+              <HomeworkSolver
+                profile={profile}
+                syllabusMode={syllabusMode}
+                onFollowUpInChat={(prompt) => {
+                  setHomeworkOpen(false);
+                  void sendMessage(prompt);
+                }}
+              />
             </div>
           </div>
         </div>

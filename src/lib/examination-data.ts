@@ -10,6 +10,25 @@ export interface ExaminationQuestion {
   marks: 1 | 2;
 }
 
+export interface OralVivaQuestion {
+  id: string;
+  topicTitle: string;
+  prompt: string;
+  marks: number;
+}
+
+export interface OralVivaReviewItem {
+  questionId: string;
+  topicTitle: string;
+  prompt: string;
+  studentTranscript: string;
+  matchedConcepts: string[];
+  expectedConceptsCount: number;
+  marks: number;
+  marksAwarded: number;
+  feedback: string;
+}
+
 export interface ExaminationPaper {
   id: string;
   examDate: string;
@@ -18,7 +37,10 @@ export interface ExaminationPaper {
   title: string;
   durationMinutes: number;
   totalMarks: number;
+  writtenTotalMarks: number;
+  oralTotalMarks: number;
   questions: ExaminationQuestion[];
+  oralQuestions: OralVivaQuestion[];
   nextExamAt: string;
   hasOfficialAttempt: boolean;
   officialResult: ExaminationResult | null;
@@ -46,6 +68,10 @@ export interface ExaminationResult {
   streamLabel: string;
   marksObtained: number;
   totalMarks: number;
+  writtenMarks?: number;
+  writtenTotalMarks?: number;
+  oralMarks?: number;
+  oralTotalMarks?: number;
   percentage: number;
   grade: GradeCode;
   gradePoint: number;
@@ -58,6 +84,7 @@ export interface ExaminationResult {
   submittedAt: string;
   isOfficial: boolean;
   review: ExaminationAnswerReview[];
+  oralReview?: OralVivaReviewItem[];
   storageMode?: "supabase" | "local";
   syncPending?: boolean;
 }

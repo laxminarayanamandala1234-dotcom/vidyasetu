@@ -83,10 +83,18 @@ export async function POST(req: Request) {
       return NextResponse.json({ error: "The submitted exam timing data is invalid." }, { status: 400 });
     }
 
+    const oralAnswers: Record<string, string> = {};
+    if (body.oralAnswers && typeof body.oralAnswers === "object" && !Array.isArray(body.oralAnswers)) {
+      for (const [key, value] of Object.entries(body.oralAnswers as Record<string, unknown>)) {
+        if (typeof value === "string") oralAnswers[key] = value.trim().slice(0, 1200);
+      }
+    }
+
     const saved = await persistExamAttempt({
       userId,
       paper: storedPaper,
       answers,
+      oralAnswers,
       isOfficial,
       timeTakenSec,
       tabSwitchCount: isOfficial ? tabSwitchCount : 0,

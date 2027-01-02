@@ -75,7 +75,16 @@ function initializeSchema(db: DatabaseSync) {
       eng_semester TEXT NOT NULL DEFAULT '1',
       eng_branch TEXT NOT NULL DEFAULT 'CSE',
       competitive_track TEXT NOT NULL DEFAULT 'none',
-      preferred_language TEXT NOT NULL CHECK (preferred_language IN ('en', 'te', 'hi')) DEFAULT 'en',
+      education_level TEXT NOT NULL DEFAULT 'btech',
+      tenth_percentage TEXT NOT NULL DEFAULT '',
+      tenth_board TEXT NOT NULL DEFAULT '',
+      tenth_hall_ticket TEXT NOT NULL DEFAULT '',
+      inter_percentage TEXT NOT NULL DEFAULT '',
+      wrote_competitive_exam INTEGER NOT NULL DEFAULT 0,
+      competitive_exam_name TEXT NOT NULL DEFAULT '',
+      competitive_exam_score TEXT NOT NULL DEFAULT '',
+      registration_complete INTEGER NOT NULL DEFAULT 0,
+      preferred_language TEXT NOT NULL DEFAULT 'en',
       daily_study_hours REAL NOT NULL DEFAULT 4,
       onboarding_completed INTEGER NOT NULL DEFAULT 0,
       xp INTEGER NOT NULL DEFAULT 0,
@@ -127,7 +136,7 @@ function initializeSchema(db: DatabaseSync) {
       id TEXT PRIMARY KEY,
       user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
       stream_key TEXT NOT NULL DEFAULT 'general',
-      language TEXT NOT NULL CHECK (language IN ('en', 'te', 'hi')) DEFAULT 'en',
+      language TEXT NOT NULL DEFAULT 'en',
       role TEXT NOT NULL CHECK (role IN ('user', 'assistant')),
       content TEXT NOT NULL,
       suggested_topic_id TEXT,
@@ -194,6 +203,11 @@ function initializeSchema(db: DatabaseSync) {
       answers_json TEXT NOT NULL,
       marks_obtained INTEGER NOT NULL,
       total_marks INTEGER NOT NULL,
+      written_marks INTEGER,
+      written_total_marks INTEGER,
+      oral_marks INTEGER NOT NULL DEFAULT 0,
+      oral_total_marks INTEGER NOT NULL DEFAULT 0,
+      oral_review_json TEXT NOT NULL DEFAULT '[]',
       percentage REAL NOT NULL,
       grade TEXT NOT NULL,
       grade_point INTEGER NOT NULL,
@@ -302,6 +316,21 @@ function initializeSchema(db: DatabaseSync) {
   if (!cols.some((c) => c.name === "bio")) {
     db.exec("ALTER TABLE student_profiles ADD COLUMN bio TEXT NOT NULL DEFAULT '';");
   }
+  for (const [name, declaration] of [
+    ["education_level", "TEXT NOT NULL DEFAULT 'btech'"],
+    ["tenth_percentage", "TEXT NOT NULL DEFAULT ''"],
+    ["tenth_board", "TEXT NOT NULL DEFAULT ''"],
+    ["tenth_hall_ticket", "TEXT NOT NULL DEFAULT ''"],
+    ["inter_percentage", "TEXT NOT NULL DEFAULT ''"],
+    ["wrote_competitive_exam", "INTEGER NOT NULL DEFAULT 0"],
+    ["competitive_exam_name", "TEXT NOT NULL DEFAULT ''"],
+    ["competitive_exam_score", "TEXT NOT NULL DEFAULT ''"],
+    ["registration_complete", "INTEGER NOT NULL DEFAULT 0"],
+  ]) {
+    if (!cols.some((c) => c.name === name)) {
+      db.exec(`ALTER TABLE student_profiles ADD COLUMN ${name} ${declaration};`);
+    }
+  }
   const chatCols = db.prepare("PRAGMA table_info(chat_messages)").all() as { name: string }[];
   if (!chatCols.some((c) => c.name === "detected_domain")) {
     db.exec("ALTER TABLE chat_messages ADD COLUMN detected_domain TEXT;");
@@ -311,6 +340,102 @@ function initializeSchema(db: DatabaseSync) {
   }
   if (!chatCols.some((c) => c.name === "stream_key")) {
     db.exec("ALTER TABLE chat_messages ADD COLUMN stream_key TEXT NOT NULL DEFAULT 'general';");
+  }
+  const chatTableSql = db
+    .prepare("SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'chat_messages'")
+    .get() as { sql?: string } | undefined;
+  if (chatTableSql?.sql && /CHECK\s*\(\s*language\s+IN/i.test(chatTableSql.sql)) {
+    db.exec(`
+      PRAGMA foreign_keys = OFF;
+      CREATE TABLE chat_messages_new (
+        id TEXT PRIMARY KEY,
+        user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+        stream_key TEXT NOT NULL DEFAULT 'general',
+        language TEXT NOT NULL DEFAULT 'en',
+        role TEXT NOT NULL CHECK (role IN ('user', 'assistant')),
+        content TEXT NOT NULL,
+        suggested_topic_id TEXT,
+        suggested_subject_id TEXT,
+        suggested_topic_title TEXT,
+        detected_domain TEXT,
+        web_sources_json TEXT,
+        created_at TEXT NOT NULL DEFAULT (datetime('now'))
+      );
+      INSERT INTO chat_messages_new (id, user_id, stream_key, language, role, content, suggested_topic_id, suggested_subject_id, suggested_topic_title, detected_domain, web_sources_json, created_at)
+      SELECT id, user_id, stream_key, language, role, content, suggested_topic_id, suggested_subject_id, suggested_topic_title, detected_domain, web_sources_json, created_at
+      FROM chat_messages;
+      DROP TABLE chat_messages;
+      ALTER TABLE chat_messages_new RENAME TO chat_messages;
+      CREATE INDEX IF NOT EXISTS idx_chat_messages_user ON chat_messages(user_id, created_at);
+      PRAGMA foreign_keys = ON;
+    `);
+  }
+  const profileTableSql = db
+    .prepare("SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'student_profiles'")
+    .get() as { sql?: string } | undefined;
+  if (profileTableSql?.sql && /CHECK\s*\(\s*preferred_language\s+IN/i.test(profileTableSql.sql)) {
+    db.exec(`
+      PRAGMA foreign_keys = OFF;
+      CREATE TABLE student_profiles_new (
+        user_id TEXT PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,
+        full_name TEXT NOT NULL,
+        email TEXT NOT NULL DEFAULT '',
+        mobile TEXT NOT NULL DEFAULT '',
+        date_of_birth TEXT NOT NULL DEFAULT '',
+        gender TEXT NOT NULL DEFAULT '',
+        guardian_name TEXT NOT NULL DEFAULT '',
+        guardian_contact TEXT NOT NULL DEFAULT '',
+        roll_number TEXT NOT NULL DEFAULT '',
+        institution_name TEXT NOT NULL DEFAULT '',
+        course_branch TEXT NOT NULL DEFAULT '',
+        bio TEXT NOT NULL DEFAULT '',
+        stream TEXT NOT NULL CHECK (stream IN ('school', 'inter', 'engineering')) DEFAULT 'engineering',
+        school_board TEXT NOT NULL DEFAULT 'TS',
+        school_class TEXT NOT NULL DEFAULT '10',
+        inter_board TEXT NOT NULL DEFAULT 'TGBIE',
+        inter_year TEXT NOT NULL DEFAULT '1',
+        inter_group TEXT NOT NULL DEFAULT 'MPC',
+        eng_regulation TEXT NOT NULL DEFAULT 'JNTUH-R25',
+        eng_year TEXT NOT NULL DEFAULT '1',
+        eng_semester TEXT NOT NULL DEFAULT '1',
+        eng_branch TEXT NOT NULL DEFAULT 'CSE',
+        competitive_track TEXT NOT NULL DEFAULT 'none',
+        education_level TEXT NOT NULL DEFAULT 'btech',
+        tenth_percentage TEXT NOT NULL DEFAULT '',
+        tenth_board TEXT NOT NULL DEFAULT '',
+        tenth_hall_ticket TEXT NOT NULL DEFAULT '',
+        inter_percentage TEXT NOT NULL DEFAULT '',
+        wrote_competitive_exam INTEGER NOT NULL DEFAULT 0,
+        competitive_exam_name TEXT NOT NULL DEFAULT '',
+        competitive_exam_score TEXT NOT NULL DEFAULT '',
+        registration_complete INTEGER NOT NULL DEFAULT 0,
+        preferred_language TEXT NOT NULL DEFAULT 'en',
+        daily_study_hours REAL NOT NULL DEFAULT 4,
+        onboarding_completed INTEGER NOT NULL DEFAULT 0,
+        xp INTEGER NOT NULL DEFAULT 0,
+        streak_days INTEGER NOT NULL DEFAULT 1,
+        updated_at TEXT NOT NULL DEFAULT (datetime('now'))
+      );
+      INSERT INTO student_profiles_new (
+        user_id, full_name, email, mobile, date_of_birth, gender, guardian_name, guardian_contact,
+        roll_number, institution_name, course_branch, bio, stream, school_board, school_class,
+        inter_board, inter_year, inter_group, eng_regulation, eng_year, eng_semester, eng_branch,
+        competitive_track, education_level, tenth_percentage, tenth_board, tenth_hall_ticket,
+        inter_percentage, wrote_competitive_exam, competitive_exam_name, competitive_exam_score,
+        registration_complete, preferred_language, daily_study_hours, onboarding_completed, xp, streak_days, updated_at
+      )
+      SELECT
+        user_id, full_name, email, mobile, date_of_birth, gender, guardian_name, guardian_contact,
+        roll_number, institution_name, course_branch, bio, stream, school_board, school_class,
+        inter_board, inter_year, inter_group, eng_regulation, eng_year, eng_semester, eng_branch,
+        competitive_track, education_level, tenth_percentage, tenth_board, tenth_hall_ticket,
+        inter_percentage, wrote_competitive_exam, competitive_exam_name, competitive_exam_score,
+        registration_complete, preferred_language, daily_study_hours, onboarding_completed, xp, streak_days, updated_at
+      FROM student_profiles;
+      DROP TABLE student_profiles;
+      ALTER TABLE student_profiles_new RENAME TO student_profiles;
+      PRAGMA foreign_keys = ON;
+    `);
   }
   const gameAttemptCols = db.prepare("PRAGMA table_info(game_attempts)").all() as { name: string }[];
   for (const [name, declaration] of [
@@ -332,6 +457,18 @@ function initializeSchema(db: DatabaseSync) {
   const focusCols = db.prepare("PRAGMA table_info(focus_sessions)").all() as { name: string }[];
   if (!focusCols.some((c) => c.name === "stream_key")) {
     db.exec("ALTER TABLE focus_sessions ADD COLUMN stream_key TEXT NOT NULL DEFAULT 'general';");
+  }
+  const examAttemptCols = db.prepare("PRAGMA table_info(exam_attempts)").all() as { name: string }[];
+  for (const [name, declaration] of [
+    ["written_marks", "INTEGER"],
+    ["written_total_marks", "INTEGER"],
+    ["oral_marks", "INTEGER NOT NULL DEFAULT 0"],
+    ["oral_total_marks", "INTEGER NOT NULL DEFAULT 0"],
+    ["oral_review_json", "TEXT NOT NULL DEFAULT '[]'"],
+  ]) {
+    if (!examAttemptCols.some((c) => c.name === name)) {
+      db.exec(`ALTER TABLE exam_attempts ADD COLUMN ${name} ${declaration};`);
+    }
   }
 
   seedLeaderboardPeers(db);

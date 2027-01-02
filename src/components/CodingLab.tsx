@@ -14,6 +14,7 @@ import {
   Eye,
   FileCode2,
   FolderOpen,
+  MessageSquareText,
   Play,
   Plus,
   Sparkles,
@@ -68,6 +69,7 @@ import { ProgramFinderPanel } from "@/components/ProgramFinderPanel";
 import { XmlJsonTree } from "@/components/XmlJsonTree";
 import { useBackOverlay } from "@/lib/useBackOverlay";
 import { AITeacherWhiteboard } from "@/components/AITeacherWhiteboard";
+import { CodingProfessorChat } from "@/components/CodingProfessorChat";
 import { unlockSpeechSynthesis } from "@/lib/teacher-voices";
 import { useSelectedSpeechLanguage } from "@/lib/speech";
 import type { LanguageCode } from "@/lib/types";
@@ -224,6 +226,9 @@ export function CodingLab({ userId, userName, scopeLabel, preferredLanguage }: C
   const [tutorText, setTutorText] = useState("");
   const [tutorError, setTutorError] = useState<string | null>(null);
   const [codingLessonOpen, setCodingLessonOpen] = useState(false);
+  const [professorOpen, setProfessorOpen] = useState(true);
+  const [professorMobileOpen, setProfessorMobileOpen] = useState(false);
+  useBackOverlay(professorMobileOpen, () => setProfessorMobileOpen(false));
   useBackOverlay(mobileSidebarOpen, () => setMobileSidebarOpen(false));
   useBackOverlay(commandOpen, () => setCommandOpen(false));
   useBackOverlay(fileModal.open, () => setFileModal((current) => ({ ...current, open: false })));
@@ -1815,6 +1820,26 @@ export function CodingLab({ userId, userName, scopeLabel, preferredLanguage }: C
 
           <button
             type="button"
+            onClick={() => {
+              if (window.innerWidth < 1024) setProfessorMobileOpen((open) => !open);
+              else setProfessorOpen((open) => !open);
+            }}
+            aria-label="Toggle Chat with VidyaSetu Professor"
+            className={`inline-flex min-h-10 items-center gap-1.5 rounded-md border px-2.5 py-2 text-[11px] font-bold transition ${
+              professorOpen || professorMobileOpen
+                ? "border-indigo-500/50 bg-indigo-600 text-white hover:bg-indigo-500"
+                : isDark
+                  ? "border-slate-700 bg-slate-800 text-slate-200 hover:bg-slate-700"
+                  : "border-slate-300 bg-slate-50 text-slate-800 hover:bg-slate-200"
+            }`}
+          >
+            <MessageSquareText className="h-3.5 w-3.5 shrink-0" />
+            <span className="sm:hidden">Professor</span>
+            <span className="hidden sm:inline">Professor Chat</span>
+          </button>
+
+          <button
+            type="button"
             onClick={handleSave}
             className={`min-h-10 rounded-md border px-3 py-2 text-[11px] font-semibold ${
               isDark
@@ -2506,6 +2531,34 @@ export function CodingLab({ userId, userName, scopeLabel, preferredLanguage }: C
               </div>
             </section>
           )}
+        </div>
+
+        {/* Right-side docked "Chat with VidyaSetu Professor" panel (desktop docked, mobile slide-over drawer) */}
+        {professorMobileOpen && (
+          <button
+            type="button"
+            aria-label="Close VidyaSetu Professor drawer"
+            onClick={() => setProfessorMobileOpen(false)}
+            className="fixed inset-0 z-40 bg-slate-950/55 backdrop-blur-[1px] lg:hidden"
+          />
+        )}
+        <div
+          className={`${professorMobileOpen ? "flex" : "hidden"} ${professorOpen ? "lg:flex" : "lg:hidden"} shrink-0`}
+        >
+          <CodingProfessorChat
+            programmingLanguage={langMeta.label}
+            filename={activeTab.filename}
+            code={code}
+            lastError={codingLessonContext.runError}
+            lastOutput={codingLessonContext.runOutput}
+            preferredLanguage={teachingLanguage}
+            isDark={isDark}
+            open
+            onClose={() => {
+              if (window.innerWidth < 1024) setProfessorMobileOpen(false);
+              else setProfessorOpen(false);
+            }}
+          />
         </div>
       </div>
 

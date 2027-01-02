@@ -7,7 +7,7 @@ import {
   prepareChatContext,
   runStreamingChatWithFallback,
 } from "@/lib/chat-stream";
-import type { ChatLanguageStyle } from "@/lib/chat-stream";
+import type { ChatLanguageStyle, CodingProfessorContext } from "@/lib/chat-stream";
 import { getDb } from "@/lib/db";
 import { checkRateLimit } from "@/lib/rate-limit";
 import { resolveSearchScope } from "@/lib/search-helpers";
@@ -113,6 +113,7 @@ export async function POST(req: Request) {
     chatId?: string;
     stream?: boolean;
     generalMode?: boolean;
+    codingProfessorContext?: CodingProfessorContext;
   };
 
   try {
@@ -209,6 +210,20 @@ export async function POST(req: Request) {
     historySource = dbHistory.reverse();
   }
 
+  const codingProfessorContext =
+    body.codingProfessorContext &&
+    typeof body.codingProfessorContext === "object" &&
+    typeof body.codingProfessorContext.programmingLanguage === "string" &&
+    typeof body.codingProfessorContext.filename === "string"
+      ? {
+          programmingLanguage: body.codingProfessorContext.programmingLanguage.slice(0, 60),
+          filename: body.codingProfessorContext.filename.slice(0, 120),
+          code: typeof body.codingProfessorContext.code === "string" ? body.codingProfessorContext.code.slice(0, 12000) : "",
+          lastError: typeof body.codingProfessorContext.lastError === "string" ? body.codingProfessorContext.lastError.slice(0, 2000) : undefined,
+          lastOutput: typeof body.codingProfessorContext.lastOutput === "string" ? body.codingProfessorContext.lastOutput.slice(0, 2000) : undefined,
+        }
+      : undefined;
+
   const prepared = await prepareChatContext({
     message,
     history: historySource,
@@ -218,6 +233,7 @@ export async function POST(req: Request) {
     studentScopeContext: body.studentScopeContext,
     languageStyle,
     generalMode,
+    codingProfessorContext,
   });
 
   const wantsStream = body.stream !== false;

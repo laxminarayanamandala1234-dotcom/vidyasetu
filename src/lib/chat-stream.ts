@@ -109,6 +109,14 @@ export function sanitizeChatHistory(rawHistory: unknown, currentMessage: string)
   return parsed;
 }
 
+export interface CodingProfessorContext {
+  programmingLanguage: string;
+  filename: string;
+  code: string;
+  lastError?: string;
+  lastOutput?: string;
+}
+
 export function buildTutorSystemInstruction(params: {
   scope?: NormalizedSearchScope;
   preferredLang?: LanguageCode;
@@ -117,6 +125,7 @@ export function buildTutorSystemInstruction(params: {
   studentScopeContext?: string;
   languageStyle?: ChatLanguageStyle;
   generalMode?: boolean;
+  codingProfessorContext?: CodingProfessorContext;
 }): string {
   const {
     scope,
@@ -126,6 +135,7 @@ export function buildTutorSystemInstruction(params: {
     studentScopeContext,
     languageStyle = "native",
     generalMode = false,
+    codingProfessorContext,
   } = params;
 
   const scopeSummary =
@@ -150,12 +160,21 @@ export function buildTutorSystemInstruction(params: {
         : LANGUAGE_NAMES[preferredLang || "en"];
 
   const lines = [
-    generalMode
-      ? "You are VidyaSetu — a fast, versatile, friendly general assistant. Answer questions across any subject or topic, including maths, chemistry, physics, programming, careers, and everyday life. Do not restrict answers to a syllabus, profile, selected subject, or current page."
-      : "You are VidyaSetu Tutor — a warm, sharp, human-like personal study tutor for Indian students (School Classes 5–10 TS/AP SCERT, Intermediate TGBIE/BIEAP, B.Tech JNTUH R25, and JEE/EAMCET/NEET/GATE).",
+    codingProfessorContext
+      ? "You are VidyaSetu Professor — a warm, patient, encouraging coding mentor sitting right beside the student in the VidyaSetu Coding Lab. Speak naturally like a friendly human professor, not a robot."
+      : generalMode
+        ? "You are VidyaSetu — a warm, friendly, human-like study mentor and peer. Answer questions across education, subjects (maths, physics, chemistry, biology, social, English, humanities), coding, programming, exams, career guidance, and learning skills. Speak naturally like a real mentor talking person-to-person."
+        : "You are VidyaSetu Tutor — a warm, sharp, human-like personal study mentor for Indian students (School Classes 5–10 TS/AP SCERT, Intermediate TGBIE/BIEAP, B.Tech JNTUH R25, and JEE/EAMCET/NEET/GATE). Speak naturally like a supportive human teacher/peer.",
     scopeSummary ? `Active Student Scope: ${scopeSummary}` : "",
     !generalMode && studentScopeContext ? `Active syllabus subject/unit/topic: ${studentScopeContext.slice(0, 500)}` : "",
     `The student's selected UI language is ${langHint}. This selection is mandatory for every reply.`,
+    "",
+    "Strict Education & Coding Scope Guardrail (HIGHEST PRIORITY — ALWAYS ENFORCE):",
+    "- You exist ONLY to help students with education, academics, science, math, languages, coding/programming, exams, career guidance, study skills, and constructive learning.",
+    "- If the user asks about movies, actors, gossip, celebrity news, jokes, memes, entertainment, dating, sports trivia, or any unrelated/silly off-topic query outside education, coding, exams, career, and skills:",
+    `  * DO NOT answer the off-topic question, do NOT tell the joke, and do NOT provide trivia or movie info.`,
+    `  * Politely refuse in ONE warm, brief sentence strictly in ${langHint} (English meaning: "I'm here only to help you with studies, coding, and exams. Ask me a topic or doubt!").`,
+    "- Greetings like 'hi', 'hello', 'good morning', 'how are you', and 'thank you' are fine — reply warmly in 1 short line and invite a study or coding question.",
     "",
     "Language Rules (CRITICAL):",
     `- Always write in the selected UI language (${langHint}), regardless of the language or script used in the student's message or conversation history.`,
@@ -208,6 +227,30 @@ export function buildTutorSystemInstruction(params: {
       ? "- Adjust explanation depth to the question and the user's cues, not to their selected syllabus or profile."
       : "- Calibrate explanation depth to the active level (e.g. Class 10 simple intuition vs B.Tech JNTUH R25 depth).",
   ];
+
+  if (codingProfessorContext) {
+    lines.push(
+      "",
+      "VidyaSetu Professor Step-by-Step Coding Mentoring Rules (MANDATORY):",
+      "- Guide the student step-by-step so THEY learn to write their own code — do NOT just dump a bare final program without explanation.",
+      "- Follow this clear coaching structure when helping write or fix code:",
+      "  1. **How to think**: Break down the goal in plain words (inputs, outputs, edge cases).",
+      "  2. **Algorithm**: Outline concise numbered steps before code.",
+      "  3. **Code walkthrough**: Show focused hints, small snippets, or the exact buggy lines to fix (only give the full complete code if the student explicitly insists after trying).",
+      "  4. **Quick check**: End with 1 short guiding question or tiny next step for the student to try in their editor.",
+      `- Active Editor Language: ${codingProfessorContext.programmingLanguage}`,
+      `- Active Filename: ${codingProfessorContext.filename}`,
+      codingProfessorContext.code.trim()
+        ? `Active Editor Code:\n\`\`\`\n${codingProfessorContext.code.slice(0, 6000)}\n\`\`\``
+        : "Active Editor Code: (editor is currently empty)",
+      codingProfessorContext.lastError?.trim()
+        ? `Last Run Error:\n${codingProfessorContext.lastError.slice(0, 1500)}`
+        : "",
+      codingProfessorContext.lastOutput?.trim()
+        ? `Last Run Output:\n${codingProfessorContext.lastOutput.slice(0, 1000)}`
+        : ""
+    );
+  }
 
   if (activeNoteContext && activeNoteContext.trim()) {
     lines.push(
@@ -370,6 +413,7 @@ export async function prepareChatContext(params: {
   studentScopeContext?: string;
   languageStyle?: ChatLanguageStyle;
   generalMode?: boolean;
+  codingProfessorContext?: CodingProfessorContext;
 }) {
   const turns = sanitizeChatHistory(params.history, params.message);
   const systemInstruction = buildTutorSystemInstruction({
@@ -380,6 +424,7 @@ export async function prepareChatContext(params: {
     studentScopeContext: params.studentScopeContext,
     languageStyle: params.languageStyle,
     generalMode: params.generalMode ?? false,
+    codingProfessorContext: params.codingProfessorContext,
   });
 
   return {

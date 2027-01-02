@@ -1,13 +1,13 @@
 const IMAGE_REQUEST_PATTERNS = [
-  /^(?:(?:please|kindly)\s+)?(?:generate|create|make)\s+(?:(?:me|for me)\s+)?(?:an?\s+)?(?:image|picture|photo|diagram|illustration)\b/i,
-  /\b(?:can|could|would)\s+you\s+(?:please\s+)?(?:generate|create|make)\s+(?:(?:me|for me)\s+)?(?:an?\s+)?(?:image|picture|photo|diagram|illustration)\b/i,
-  /\b(?:i want|i need)\s+(?:you to\s+)?(?:generate|create|make)\s+(?:(?:me|for me)\s+)?(?:an?\s+)?(?:image|picture|photo|diagram|illustration)\b/i,
+  /^(?:(?:please|kindly)\s+)?(?:generate|create|make|show)\s+(?:(?:me|for me)\s+)?(?:an?\s+)?(?:image|picture|photo|diagram|illustration)\b/i,
+  /\b(?:can|could|would)\s+you\s+(?:please\s+)?(?:generate|create|make|show)\s+(?:(?:me|for me)\s+)?(?:an?\s+)?(?:image|picture|photo|diagram|illustration)\b/i,
+  /\b(?:i want|i need)\s+(?:you to\s+)?(?:generate|create|make|show)\s+(?:(?:me|for me)\s+)?(?:an?\s+)?(?:image|picture|photo|diagram|illustration)\b/i,
   /^(?:(?:please|kindly)\s+)?(?:draw|sketch|illustrate)\s+(?:(?:me|for me)\s+)?(?:an?\s+)?\S+/i,
   /\b(?:can|could|would)\s+you\s+(?:please\s+)?(?:draw|sketch|illustrate)\s+(?:(?:me|for me)\s+)?(?:an?\s+)?\S+/i,
-  /\b(?:image|picture|photo|diagram|illustration)\s+(?:generate|create|make|draw)\s+(?:chey(?:i|andi)?|cheyyi|cheyandi)\b/i,
-  /^(?:please\s+)?(?:generate|create|make|draw)\s+(?:an?\s+)?(?:image|picture|photo|diagram|illustration)\b.{0,40}\bchey(?:i|andi)?\b/i,
-  /(?:చిత్రం|బొమ్మ|ఫోటో|రేఖాచిత్రం).{0,20}(?:తయారు చేయి|గీయి|సృష్టించు)/u,
-  /(?:चित्र|तस्वीर|फोटो|आरेख).{0,20}(?:बनाओ|बनाइए|खींचो)/u,
+  /\b(?:image|picture|photo|diagram|illustration)\s+(?:generate|create|make|draw|show)\s+(?:chey(?:i|andi)?|cheyyi|cheyandi)\b/i,
+  /^(?:please\s+)?(?:generate|create|make|draw|show)\s+(?:an?\s+)?(?:image|picture|photo|diagram|illustration)\b.{0,40}\bchey(?:i|andi)?\b/i,
+  /(?:చిత్రం|బొమ్మ|ఫోటో|రేఖాచిత్రం).{0,20}(?:తయారు చేయి|గీయి|సృష్టించు|చూపించు)/u,
+  /(?:चित्र|तस्वीर|फोटो|आरेख).{0,20}(?:बनाओ|बनाइए|खींचो|दिखाओ)/u,
 ];
 
 const UNSAFE_IMAGE_PROMPT_PATTERNS = [

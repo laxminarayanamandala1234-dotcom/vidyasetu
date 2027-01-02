@@ -93,6 +93,16 @@ async function writeCache(key: string, questions: McqQuestion[]) {
   await redisSetJson(key, questions, 24 * 60 * 60);
 }
 
+function levelStageDescription(gameLevel?: number): string {
+  if (!gameLevel) return "";
+  if (gameLevel === 1) return "Level 1 of 10 (Easy Fundamentals): Core definitions, basic formulas, and direct concept recall.";
+  if (gameLevel === 2) return "Level 2 of 10 (Application): Direct one-step problem solving and applying fundamentals.";
+  if (gameLevel === 3) return "Level 3 of 10 (Analytical): Multi-step reasoning, comparison, and interpreting concepts.";
+  if (gameLevel <= 6) return `Level ${gameLevel} of 10 (Intermediate Applied): Scenario-based and exam-style mixed analytical questions.`;
+  if (gameLevel <= 9) return `Level ${gameLevel} of 10 (Hard / Exam-Level): Challenging university/board/competitive-exam questions requiring deep reasoning.`;
+  return "Level 10 of 10 (Master Boss Challenge): Top-tier tricky synthesis and exam-rank-decider questions.";
+}
+
 function buildPrompt(params: {
   count: number;
   track: string;
@@ -104,12 +114,12 @@ function buildPrompt(params: {
   topicOptions: string[];
   retry: boolean;
   gameLevel?: number;
+  profileContext?: string;
 }): string {
   return [
     "Generate academic multiple-choice questions for VidyaSetu Game Arena.",
-    params.gameLevel
-      ? `Progression stage: Level ${params.gameLevel} of 10. Levels 1-3 are Foundations, 4-6 Intermediate, 7-9 Exam-Level, and Level 10 is a Boss/Master Challenge.`
-      : "",
+    params.profileContext ? `Student Profile (TAILOR STRICTLY TO THIS): ${params.profileContext}` : "",
+    levelStageDescription(params.gameLevel),
     `Generate exactly ${params.count} distinct questions.`,
     `Exam/stream: ${params.track}. Board/branch/class/year: ${params.level}.`,
     `Subject: ${params.subject}. Topic/unit: ${params.topic}.`,
@@ -177,9 +187,9 @@ export async function POST(req: Request) {
   }
   const difficulty = gameLevel === null
     ? requestedDifficulty
-    : gameLevel <= 3
+    : gameLevel === 1
       ? "Easy"
-      : gameLevel <= 6
+      : gameLevel <= 3
         ? "Medium"
         : "Hard";
   if (!DIFFICULTIES.has(difficulty)) return NextResponse.json({ error: "Choose Easy, Medium, Hard, or Mixed difficulty." }, { status: 400 });
@@ -300,6 +310,13 @@ export async function POST(req: Request) {
             topicOptions: targetTopics.map(({ topic }) => topic.title),
             retry: attempts > 1,
             gameLevel: gameLevel || undefined,
+            profileContext: [
+              `Level=${profile.educationLevel || profile.stream}`,
+              profile.stream === "school" ? `Board=${profile.schoolBoard}, Class=${profile.schoolClass}` : "",
+              profile.stream === "inter" ? `Board=${profile.interBoard}, Year=${profile.interYear}, Group=${profile.interGroup}` : "",
+              profile.stream === "engineering" ? `Regulation=${profile.engRegulation}, Year=${profile.engYear}, Sem=${profile.engSemester}, Branch=${profile.engBranch}` : "",
+              profile.competitiveTrack !== "none" ? `Competitive=${profile.competitiveTrack}` : "",
+            ].filter(Boolean).join("; "),
           }),
         }],
         signal: req.signal,

@@ -73,7 +73,7 @@ export function GameArena({
     }))
   );
   const [progressTrackKey, setProgressTrackKey] = useState("");
-  const difficulty = gameLevel <= 3 ? "Easy" : gameLevel <= 6 ? "Medium" : "Hard";
+  const difficulty = gameLevel === 1 ? "Easy" : gameLevel <= 3 ? "Medium" : "Hard";
   const [language, setLanguage] = useState<LanguageCode>(profile.preferredLanguage);
   const [timerEnabled, setTimerEnabled] = useState(true);
   const [roundSeed, setRoundSeed] = useState(1);
@@ -468,11 +468,12 @@ export function GameArena({
           curriculumLevel: level,
         }),
       });
-      const result = await res.json() as { error?: string; xpEarned?: number; stars?: number };
+      const result = await res.json() as { error?: string; xpEarned?: number; stars?: number; passedLevel?: boolean; nextLevelUnlocked?: boolean };
       if (!res.ok) throw new Error(result.error || "Failed to save your game result.");
       setFinished(true);
       setLastXp(result.xpEarned ?? 0);
       if (mode === "mcq") {
+        const unlockedNext = result.passedLevel !== undefined ? Boolean(result.nextLevelUnlocked) : (score / total) * 100 >= 50;
         const nextProgress = levelProgress.map((item) => ({
           ...item,
           ...(item.game_level === gameLevel
@@ -482,7 +483,7 @@ export function GameArena({
                 attempts: item.attempts + 1,
               }
             : {}),
-          ...(item.game_level === gameLevel + 1 ? { unlocked: true } : {}),
+          ...(unlockedNext && item.game_level === gameLevel + 1 ? { unlocked: true } : {}),
         }));
         setLevelProgress(nextProgress);
         const storageKey = `vidyasetu:game-level-progress:${profile.userId}:${progressTrackKey}`;
@@ -588,8 +589,18 @@ export function GameArena({
                 <div>
                   <h3 className="text-sm font-extrabold text-slate-900">Level {gameLevel} of 10</h3>
                   <p className="text-xs text-slate-600">
-                    {gameLevel <= 3 ? "Foundations • Easy" : gameLevel <= 6 ? "Intermediate • Medium" : gameLevel <= 9 ? "Exam-Level • Hard" : "Boss • Master Challenge"}
-                    {" • "}10–15 questions • {difficulty} scoring
+                    {gameLevel === 1
+                      ? "Level 1: Easy Fundamentals"
+                      : gameLevel === 2
+                        ? "Level 2: Application"
+                        : gameLevel === 3
+                          ? "Level 3: Analytical"
+                          : gameLevel <= 6
+                            ? `Level ${gameLevel}: Applied Intermediate`
+                            : gameLevel <= 9
+                              ? `Level ${gameLevel}: Hard / Exam-level`
+                              : "Level 10: Master Challenge"}
+                    {" • "}Score ≥50% to unlock next level • {difficulty} scoring
                   </p>
                 </div>
                 <span className="text-xs font-bold text-indigo-700">
@@ -792,7 +803,12 @@ export function GameArena({
                       />
                     ))}
                   </div>
-                  <p className="mt-2 text-sm font-extrabold text-amber-700">Level {gameLevel}: {stars}/5 stars</p>
+                  <p className="mt-2 text-sm font-extrabold text-amber-700">
+                    Level {gameLevel}: {stars}/5 stars{" "}
+                    {accuracy >= 50
+                      ? gameLevel < 10 ? "— Next Level Unlocked!" : "— Master Completed!"
+                      : "— Score ≥50% to unlock the next level"}
+                  </p>
                 </>
               )}
               <p className="mt-1 text-xs text-slate-600">

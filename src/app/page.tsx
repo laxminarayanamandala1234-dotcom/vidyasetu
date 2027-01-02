@@ -7,7 +7,6 @@ import { useRouter } from "next/navigation";
 import {
   Bell,
   BookOpen,
-  BookOpenCheck,
   CalendarClock,
   ClipboardList,
   Code2,
@@ -23,7 +22,6 @@ import {
 } from "lucide-react";
 import { AuthOnboarding } from "@/components/AuthOnboarding";
 import { GameArena } from "@/components/GameArena";
-import { HomeworkSolver } from "@/components/HomeworkSolver";
 import { StudyChatBox, type ActiveNoteContextPayload } from "@/components/StudyChatBox";
 import { StudyPlannerTimer } from "@/components/StudyPlannerTimer";
 import { SyllabusWorkspace } from "@/components/SyllabusWorkspace";
@@ -34,7 +32,7 @@ import { AUTH_LOGOUT_STORAGE_KEY } from "@/lib/auth-events";
 import { cacheProfile, clearCachedProfile, readCachedProfile } from "@/lib/profile-cache";
 import { VIDYASETU_LOGO_PATH } from "@/lib/subject-teachers";
 
-type TabId = "syllabus" | "planner" | "chat" | "games" | "homework";
+type TabId = "syllabus" | "planner" | "chat" | "games";
 
 export default function HomePage() {
   const router = useRouter();
@@ -51,6 +49,7 @@ export default function HomePage() {
   const [selectedTopicId, setSelectedTopicId] = useState("");
   const [activeNoteContext, setActiveNoteContext] = useState<ActiveNoteContextPayload | null>(null);
   const [queuedChatPrompt, setQueuedChatPrompt] = useState<string | null>(null);
+  const [openHomeworkInChat, setOpenHomeworkInChat] = useState(false);
   const [backGuardToast, setBackGuardToast] = useState("");
   const authGenerationRef = useRef(0);
   const loggingOutRef = useRef(false);
@@ -58,7 +57,6 @@ export default function HomePage() {
   useBackOverlay(editingStream, () => setEditingStream(false));
 
   const [blocks, setBlocks] = useState<StudyPlanBlock[]>([]);
-  useBackOverlay(activeTab === "homework", () => setActiveTab("syllabus"));
   useBackOverlay(mobileSearchActive, () => setMobileSearchActive(false));
 
   async function loadSession(preserveCachedProfile = false) {
@@ -371,7 +369,6 @@ export default function HomePage() {
 
   const tabs: { id: TabId; label: string; icon: React.ComponentType<{ className?: string }>; badge?: number }[] = [
     { id: "syllabus", label: "Syllabus & Notes", icon: BookOpen },
-    { id: "homework", label: "Homework Solver", icon: BookOpenCheck },
     { id: "planner", label: "Planner & Focus", icon: CalendarClock, badge: blocks.filter((b) => !b.completed).length },
     { id: "chat", label: "Chat with VidyaSetu", icon: MessageSquareText },
     { id: "games", label: "Game Arena", icon: Gamepad2 },
@@ -542,20 +539,12 @@ export default function HomePage() {
                 setActiveTab("chat");
               }}
               onJumpToGame={() => setActiveTab("games")}
-              onOpenHomework={() => setActiveTab("homework")}
+              onOpenHomework={() => {
+                setOpenHomeworkInChat(true);
+                setActiveTab("chat");
+              }}
             />
           </>
-        )}
-
-        {activeTab === "homework" && (
-          <HomeworkSolver
-            profile={profile}
-            syllabusMode={syllabusMode}
-            onFollowUpInChat={(prompt) => {
-              setQueuedChatPrompt(prompt);
-              setActiveTab("chat");
-            }}
-          />
         )}
 
         {activeTab === "planner" && (
@@ -573,6 +562,7 @@ export default function HomePage() {
           <StudyChatBox
             userId={profile.userId}
             userName={profile.fullName}
+            profile={profile}
             preferredLanguage={profile.preferredLanguage}
             activeNoteContext={activeNoteContext}
             onClearActiveNoteContext={() => setActiveNoteContext(null)}
@@ -584,7 +574,8 @@ export default function HomePage() {
             ].filter(Boolean).join(" • ")}
             initialPrompt={queuedChatPrompt}
             onInitialPromptConsumed={() => setQueuedChatPrompt(null)}
-            onOpenHomework={() => setActiveTab("homework")}
+            autoOpenHomework={openHomeworkInChat}
+            onAutoOpenHomeworkHandled={() => setOpenHomeworkInChat(false)}
             scopeKey={activeScopeKey}
             onRefreshSyllabus={() => loadWorkspaceData(profile, syllabusMode)}
             onOpenSuggestedTopic={(subId, topId) => {

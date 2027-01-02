@@ -462,14 +462,23 @@ export default function ProfilePage() {
                   )}
                   {gradeSummary.history.length > 0 && (
                     <div className="mt-4 overflow-x-auto rounded-xl border border-slate-100">
-                      <table className="w-full min-w-[480px] text-left text-xs">
+                      <table className="w-full min-w-[540px] text-left text-xs">
                         <thead className="bg-slate-50 text-[10px] uppercase tracking-wide text-slate-500">
-                          <tr><th className="px-3 py-2">Date</th><th className="px-3 py-2">Stream</th><th className="px-3 py-2">Marks</th><th className="px-3 py-2">Percentage</th><th className="px-3 py-2">Grade</th></tr>
+                          <tr><th className="px-3 py-2">Date</th><th className="px-3 py-2">Stream</th><th className="px-3 py-2">Written / Oral</th><th className="px-3 py-2">Total</th><th className="px-3 py-2">Percentage</th><th className="px-3 py-2">Grade</th></tr>
                         </thead>
                         <tbody>
                           {gradeSummary.history.map((exam) => (
                             <tr key={exam.id} className="border-t border-slate-100 text-slate-700">
-                              <td className="px-3 py-2">{exam.examDate}</td><td className="px-3 py-2">{exam.streamLabel}</td><td className="px-3 py-2">{exam.marksObtained}/{exam.totalMarks}</td><td className="px-3 py-2">{exam.percentage.toFixed(2)}%</td><td className="px-3 py-2 font-extrabold text-indigo-700">{exam.grade}</td>
+                              <td className="px-3 py-2">{exam.examDate}</td>
+                              <td className="px-3 py-2">{exam.streamLabel}</td>
+                              <td className="px-3 py-2">
+                                {exam.writtenMarks !== undefined && exam.oralTotalMarks !== undefined
+                                  ? `${exam.writtenMarks}/${exam.writtenTotalMarks ?? 30} + ${exam.oralMarks ?? 0}/${exam.oralTotalMarks}`
+                                  : "Written only"}
+                              </td>
+                              <td className="px-3 py-2 font-semibold">{exam.marksObtained}/{exam.totalMarks}</td>
+                              <td className="px-3 py-2">{exam.percentage.toFixed(2)}%</td>
+                              <td className="px-3 py-2 font-extrabold text-indigo-700">{exam.grade}</td>
                             </tr>
                           ))}
                         </tbody>

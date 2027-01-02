@@ -7,7 +7,17 @@ import {
   COMPETITIVE_EXAM_DEFINITIONS,
   ENGINEERING_REGULATION_OPTIONS,
 } from "@/data/academic-catalog";
-import type { StudentProfile } from "@/lib/types";
+import type { EducationLevel, LanguageCode, StudentProfile } from "@/lib/types";
+
+const SUPPORTED_LANGUAGES: readonly LanguageCode[] = [
+  "en", "te", "hi", "ta", "kn", "ml", "mr", "bn", "gu", "pa", "ur",
+];
+
+function isValidPercentage(value: string): boolean {
+  if (!value.trim()) return false;
+  const num = Number(value);
+  return Number.isFinite(num) && num >= 0 && num <= 100;
+}
 
 export async function GET() {
   const userId = await getAuthenticatedUserId();
@@ -90,6 +100,12 @@ export async function PUT(req: Request) {
   let guardianName: string;
   let guardianContact: string;
   let username: string;
+  let tenthPercentage: string;
+  let tenthBoard: string;
+  let tenthHallTicket: string;
+  let interPercentage: string;
+  let competitiveExamName: string;
+  let competitiveExamScore: string;
   try {
     fullName = readText("fullName", existing.fullName, 120);
     email = readText("email", existing.email, 254);
@@ -104,17 +120,24 @@ export async function PUT(req: Request) {
     guardianName = readText("guardianName", existing.guardianName, 120);
     guardianContact = readText("guardianContact", existing.guardianContact, 32);
     username = readText("username", existing.username, 32);
+    tenthPercentage = readText("tenthPercentage", existing.tenthPercentage || "", 12);
+    tenthBoard = readText("tenthBoard", existing.tenthBoard || "", 80);
+    tenthHallTicket = readText("tenthHallTicket", existing.tenthHallTicket || "", 40);
+    interPercentage = readText("interPercentage", existing.interPercentage || "", 12);
+    competitiveExamName = readText("competitiveExamName", existing.competitiveExamName || "", 80);
+    competitiveExamScore = readText("competitiveExamScore", existing.competitiveExamScore || "", 80);
   } catch (error) {
     return NextResponse.json(
       { error: error instanceof Error ? error.message : "Invalid profile field." },
       { status: 400 }
     );
   }
+
   if (!ENGINEERING_REGULATION_OPTIONS.some((option) => option.value === engRegulation)) {
     engRegulation = existing.engRegulation;
   }
 
-  if (!fullName) return NextResponse.json({ error: "Full name is required." }, { status: 400 });
+  if (!fullName) return NextResponse.json({ error: "Student name is required." }, { status: 400 });
   if (email.toLowerCase() !== existing.email.toLowerCase()) {
     return NextResponse.json({ error: "The verified account email cannot be changed here." }, { status: 400 });
   }
@@ -122,60 +145,95 @@ export async function PUT(req: Request) {
     return NextResponse.json({ error: "Enter a valid email address." }, { status: 400 });
   }
 
-  const registrationCompletion = body.onboardingCompleted === true && !existing.onboardingCompleted;
+  const rawLevel = typeof body.educationLevel === "string" ? body.educationLevel : undefined;
+  const educationLevel: EducationLevel =
+    rawLevel === "school" || rawLevel === "inter" || rawLevel === "btech" || rawLevel === "degree_other"
+      ? rawLevel
+      : body.stream === "school"
+        ? "school"
+        : body.stream === "inter"
+          ? "inter"
+          : existing.educationLevel || (existing.stream === "school" ? "school" : existing.stream === "inter" ? "inter" : "btech");
+
+  const mappedStream: StudentProfile["stream"] =
+    educationLevel === "school" ? "school" : educationLevel === "inter" ? "inter" : "engineering";
+
+  const wroteCompetitiveExam =
+    typeof body.wroteCompetitiveExam === "boolean"
+      ? body.wroteCompetitiveExam
+      : Boolean(existing.wroteCompetitiveExam);
+
+  const registrationCompletion =
+    (body.onboardingCompleted === true || body.registrationComplete === true) &&
+    !existing.onboardingCompleted;
+
   const password = typeof body.password === "string" ? body.password : "";
   const termsAccepted = body.termsAccepted === true;
   if (password && (password.length < 8 || password.length > 128)) {
     return NextResponse.json({ error: "Password must be between 8 and 128 characters." }, { status: 400 });
   }
+
   if (registrationCompletion) {
-    const birthDate = /^\d{4}-\d{2}-\d{2}$/.test(dateOfBirth)
-      ? new Date(`${dateOfBirth}T00:00:00.000Z`)
-      : null;
-    const validBirthDate = birthDate &&
-      Number.isFinite(birthDate.getTime()) &&
-      birthDate.toISOString().slice(0, 10) === dateOfBirth &&
-      dateOfBirth >= "1900-01-01" &&
-      dateOfBirth <= new Date().toISOString().slice(0, 10);
-    if (!validBirthDate) return NextResponse.json({ error: "Enter a valid date of birth." }, { status: 400 });
-    if (!["female", "male", "other", "prefer_not_to_say"].includes(gender)) {
-      return NextResponse.json({ error: "Choose a valid gender option." }, { status: 400 });
+    if (!institutionName) {
+      return NextResponse.json(
+        { error: educationLevel === "school" ? "Please enter your school name." : "Please enter your college or university name." },
+        { status: 400 }
+      );
     }
-    if (!guardianName || guardianContact.replace(/\D/g, "").length < 7) {
-      return NextResponse.json({ error: "Enter a guardian name and valid contact number." }, { status: 400 });
+    if (educationLevel === "inter") {
+      if (!isValidPercentage(tenthPercentage)) {
+        return NextResponse.json({ error: "Enter a valid 10th pass percentage (0–100)." }, { status: 400 });
+      }
+      if (!tenthBoard) {
+        return NextResponse.json({ error: "Please select or enter your 10th board." }, { status: 400 });
+      }
+      if (!tenthHallTicket) {
+        return NextResponse.json({ error: "Please enter your 10th hall ticket number." }, { status: 400 });
+      }
     }
-    if (!institutionName || !courseBranch) {
-      return NextResponse.json({ error: "Enter your course/class and school or institution name." }, { status: 400 });
+    if (educationLevel === "btech") {
+      if (!isValidPercentage(tenthPercentage)) {
+        return NextResponse.json({ error: "Enter a valid 10th pass percentage (0–100)." }, { status: 400 });
+      }
+      if (!tenthBoard) {
+        return NextResponse.json({ error: "Please select or enter your 10th board." }, { status: 400 });
+      }
+      if (!tenthHallTicket) {
+        return NextResponse.json({ error: "Please enter your 10th hall ticket number." }, { status: 400 });
+      }
+      if (!isValidPercentage(interPercentage)) {
+        return NextResponse.json({ error: "Enter a valid Intermediate percentage (0–100)." }, { status: 400 });
+      }
+      if (wroteCompetitiveExam && (!competitiveExamName || !competitiveExamScore)) {
+        return NextResponse.json(
+          { error: "Please enter your competitive exam name and score/rank." },
+          { status: 400 }
+        );
+      }
     }
-    if (!/^[a-zA-Z0-9_.]{3,32}$/.test(username)) {
-      return NextResponse.json({ error: "Username must be 3–32 characters using letters, numbers, dots, or underscores." }, { status: 400 });
-    }
-    if (!password) {
-      return NextResponse.json({ error: "Password must be between 8 and 128 characters." }, { status: 400 });
-    }
-    if (!termsAccepted) {
-      return NextResponse.json({ error: "Accept the Terms & Conditions to complete registration." }, { status: 400 });
+    if (educationLevel === "degree_other" && !courseBranch) {
+      return NextResponse.json({ error: "Please enter your degree or course name." }, { status: 400 });
     }
   } else if (username && !/^[a-zA-Z0-9_.]{3,32}$/.test(username)) {
     return NextResponse.json({ error: "Username must be 3–32 characters using letters, numbers, dots, or underscores." }, { status: 400 });
   }
 
-  const preferredLanguage = body.preferredLanguage ?? existing.preferredLanguage;
-  if (preferredLanguage !== "en" && preferredLanguage !== "te" && preferredLanguage !== "hi") {
+  const requestedLanguage = (body.preferredLanguage ?? existing.preferredLanguage) as LanguageCode;
+  if (!SUPPORTED_LANGUAGES.includes(requestedLanguage)) {
     return NextResponse.json({ error: "Unsupported preferred study language." }, { status: 400 });
   }
 
   const schoolBoard = ["TS", "AP", "CBSE", "ICSE"].includes(String(body.schoolBoard))
-    ? body.schoolBoard as StudentProfile["schoolBoard"]
+    ? (body.schoolBoard as StudentProfile["schoolBoard"])
     : existing.schoolBoard;
   const interBoard = body.interBoard === "BIEAP" || body.interBoard === "TGBIE"
     ? body.interBoard
     : existing.interBoard;
   const interGroup = ["MPC", "BiPC", "MEC", "CEC", "HEC", "ACE"].includes(String(body.interGroup))
-    ? body.interGroup as StudentProfile["interGroup"]
+    ? (body.interGroup as StudentProfile["interGroup"])
     : existing.interGroup;
   const competitiveTrack = ["none", ...COMPETITIVE_EXAM_DEFINITIONS.map((exam) => exam.track)].includes(String(body.competitiveTrack))
-    ? body.competitiveTrack as StudentProfile["competitiveTrack"]
+    ? (body.competitiveTrack as StudentProfile["competitiveTrack"])
     : existing.competitiveTrack;
 
   const requestedSchoolClass = typeof body.schoolClass === "string" && ["5", "6", "7", "8", "9", "10"].includes(body.schoolClass)
@@ -184,6 +242,17 @@ export async function PUT(req: Request) {
   const schoolClass = (schoolBoard === "CBSE" || schoolBoard === "ICSE") && requestedSchoolClass === "5"
     ? "6"
     : requestedSchoolClass;
+
+  const finalCourseBranch =
+    courseBranch ||
+    (educationLevel === "school"
+      ? `Class ${schoolClass}`
+      : educationLevel === "inter"
+        ? `${interGroup} Group`
+        : `B.Tech ${BTECH_BRANCHES.includes(String(body.engBranch) as typeof BTECH_BRANCHES[number]) ? String(body.engBranch) : existing.engBranch}`);
+
+  const completed = body.onboardingCompleted === false || body.registrationComplete === false ? false : true;
+
   const nextProfile: StudentProfile = {
     ...existing,
     fullName,
@@ -196,11 +265,9 @@ export async function PUT(req: Request) {
     username,
     rollNumber,
     institutionName,
-    courseBranch,
+    courseBranch: finalCourseBranch,
     bio,
-    stream: body.stream === "school" || body.stream === "inter" || body.stream === "engineering"
-      ? body.stream
-      : existing.stream,
+    stream: mappedStream,
     schoolBoard,
     schoolClass,
     interBoard,
@@ -213,9 +280,18 @@ export async function PUT(req: Request) {
       ? String(body.engBranch)
       : existing.engBranch,
     competitiveTrack,
-    preferredLanguage,
+    educationLevel,
+    tenthPercentage: educationLevel === "inter" || educationLevel === "btech" ? tenthPercentage : existing.tenthPercentage || "",
+    tenthBoard: educationLevel === "inter" || educationLevel === "btech" ? tenthBoard : existing.tenthBoard || "",
+    tenthHallTicket: educationLevel === "inter" || educationLevel === "btech" ? tenthHallTicket : existing.tenthHallTicket || "",
+    interPercentage: educationLevel === "btech" ? interPercentage : existing.interPercentage || "",
+    wroteCompetitiveExam: educationLevel === "btech" ? wroteCompetitiveExam : Boolean(existing.wroteCompetitiveExam),
+    competitiveExamName: educationLevel === "btech" && wroteCompetitiveExam ? competitiveExamName : "",
+    competitiveExamScore: educationLevel === "btech" && wroteCompetitiveExam ? competitiveExamScore : "",
+    registrationComplete: completed,
+    preferredLanguage: requestedLanguage,
     dailyStudyHours: Math.min(16, Math.max(1, Number(body.dailyStudyHours ?? existing.dailyStudyHours))),
-    onboardingCompleted: body.onboardingCompleted === false ? false : true,
+    onboardingCompleted: completed,
   };
 
   const db = getDb();
@@ -225,14 +301,17 @@ export async function PUT(req: Request) {
     try {
       db.prepare(
         `UPDATE student_profiles SET
-        full_name = ?, email = ?, mobile = ?, roll_number = ?, institution_name = ?,
-        date_of_birth = ?, gender = ?, guardian_name = ?, guardian_contact = ?,
-        course_branch = ?, bio = ?, stream = ?, school_board = ?, school_class = ?,
-        inter_board = ?, inter_year = ?, inter_group = ?, eng_regulation = ?, eng_year = ?,
-        eng_semester = ?, eng_branch = ?, competitive_track = ?,
-        preferred_language = ?, daily_study_hours = ?, onboarding_completed = ?,
-        updated_at = datetime('now')
-       WHERE user_id = ?`
+          full_name = ?, email = ?, mobile = ?, roll_number = ?, institution_name = ?,
+          date_of_birth = ?, gender = ?, guardian_name = ?, guardian_contact = ?,
+          course_branch = ?, bio = ?, stream = ?, school_board = ?, school_class = ?,
+          inter_board = ?, inter_year = ?, inter_group = ?, eng_regulation = ?, eng_year = ?,
+          eng_semester = ?, eng_branch = ?, competitive_track = ?,
+          education_level = ?, tenth_percentage = ?, tenth_board = ?, tenth_hall_ticket = ?,
+          inter_percentage = ?, wrote_competitive_exam = ?, competitive_exam_name = ?,
+          competitive_exam_score = ?, registration_complete = ?,
+          preferred_language = ?, daily_study_hours = ?, onboarding_completed = ?,
+          updated_at = datetime('now')
+         WHERE user_id = ?`
       ).run(
         nextProfile.fullName,
         nextProfile.email,
@@ -256,6 +335,15 @@ export async function PUT(req: Request) {
         nextProfile.engSemester,
         nextProfile.engBranch,
         nextProfile.competitiveTrack,
+        nextProfile.educationLevel || "btech",
+        nextProfile.tenthPercentage || "",
+        nextProfile.tenthBoard || "",
+        nextProfile.tenthHallTicket || "",
+        nextProfile.interPercentage || "",
+        nextProfile.wroteCompetitiveExam ? 1 : 0,
+        nextProfile.competitiveExamName || "",
+        nextProfile.competitiveExamScore || "",
+        nextProfile.registrationComplete ? 1 : 0,
         nextProfile.preferredLanguage,
         nextProfile.dailyStudyHours,
         nextProfile.onboardingCompleted ? 1 : 0,

@@ -346,7 +346,8 @@ export async function POST(req: Request) {
            updated_at = datetime('now')`
       ).run(userId, levelTrackKey, gameLevel, updated.best_stars, updated.best_score);
       await mirrorSupabaseProgress(userId, levelTrackKey, updated);
-      if (gameLevel < 10) {
+      const passedLevel = accuracy >= 50;
+      if (passedLevel && gameLevel < 10) {
         const nextLevel: LevelProgress = {
           game_level: gameLevel + 1,
           best_stars: 0,
@@ -364,6 +365,7 @@ export async function POST(req: Request) {
         ).get(userId, levelTrackKey, nextLevel.game_level) as Record<string, unknown>;
         await mirrorSupabaseProgress(userId, levelTrackKey, mapLevelProgress(savedNext));
       }
+      return NextResponse.json({ ok: true, xpEarned, accuracy, stars: isLevelAttempt ? stars : null, scorePoints, passedLevel, nextLevelUnlocked: passedLevel && gameLevel < 10 });
     }
 
     return NextResponse.json({ ok: true, xpEarned, accuracy, stars: isLevelAttempt ? stars : null, scorePoints });
